@@ -50,7 +50,7 @@ data/world.bin:
 	$(PYTHON) tools/world/build_world.py
 
 test:
-	$(PYTHON) -m pytest tests/test_world.py
+	$(PYTHON) -m pytest tests/test_world.py tests/test_assets.py
 
 # The app's pure parts and loaders on the host: stats and formatting, dev.json's parser, and
 # world_load over a fake API (with data/world.bin as well, when it is there).
@@ -71,7 +71,9 @@ $(ELF): $(SRCS) $(HDRS) sdk/native/stubs.c sdk/native/linker.ld Makefile
 	arm-none-eabi-size $@
 
 # The app as installed at /apps/meander/, ready for push_app. app.json gains the version from
-# src/results.h, and min_psram_kb: world.bin's size plus 1 MB, so it follows the art. The music,
+# src/results.h, and min_psram_kb: world.bin's size plus 1.25 MB, so it follows the art. Measured on
+# the device with the generated art's 2,416 KB world: of a 5,891 KB largest block at launch, 2,339 KB
+# was left at the first frame, so the app took the world plus 1,136 KB (1 MB was short). The music,
 # data/music.qoa, goes in when it is there; staged without it, the app runs silent and its
 # results say "music": false.
 stage: $(ELF) app.json data/world.bin
@@ -84,7 +86,7 @@ stage: $(ELF) app.json data/world.bin
 	else echo "stage: no data/music.qoa, staged without music"; fi
 	$(PYTHON) -c 'import json, os, sys; a = json.load(open("app.json")); \
 		a["version"] = sys.argv[2]; \
-		a["min_psram_kb"] = (os.path.getsize("data/world.bin") + 1023) // 1024 + 1024; \
+		a["min_psram_kb"] = (os.path.getsize("data/world.bin") + 1023) // 1024 + 1280; \
 		json.dump(a, open(sys.argv[1], "w"), indent=4)' $(STAGE)/app.json "$(APP_VERSION)"
 
 # Copies the SDK files the build uses from $(PICODECK)/sdk/native. Commit the result.

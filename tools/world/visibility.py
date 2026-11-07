@@ -1,9 +1,9 @@
 """What each 15-frame segment draws: a function of the camera's frames and nothing else.
 
-A segment's camera is every one of its frames. A chunk, a water mesh or a batch is listed if it
-meets the frustum, widened by 15%, at any of them, and a chunk's level goes by its nearest distance
-to the camera at any of them. Bounds here are in the mockup's coordinates; the frustum is worked
-out in the C API's, whose z is negated.
+A segment's camera is every one of its frames. A chunk, a water mesh, a rock or a batch is listed if
+it meets the frustum, widened by 15%, at any of them, and a chunk's, a rock's or a batch's level of
+detail goes by its nearest distance to the camera at any of them. Bounds here are in the mockup's
+coordinates; the frustum is worked out in the C API's, whose z is negated.
 
 Reflection, per frame. Only the near strip of water reflects: it is painted behind everything over
 land cut at the waterline, so in a reflecting frame nothing but the reflection lies under it, blended.
@@ -20,9 +20,10 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+import art
 import chunks
-from chunks import (FLOWER, LEVELS, SHORE_LEVELS, TOP_LEVEL, TREE, TUFT, WATER_FLOOR, WATER_LEVELS, WATER_NEAR,
-                    WATER_RIBBON_FIRST, WATER_TOP)
+from chunks import (FLOWER, LEVELS, PROP_SIZE, SHORE_LEVELS, TOP_LEVEL, TREE, TUFT, WATER_FLOOR, WATER_LEVELS,
+                    WATER_NEAR, WATER_RIBBON_FIRST, WATER_TOP)
 from path import FOCAL, FOV_Y, FRAMES, SCREEN, SEGMENT_FRAMES, camera_axes, frame_axes, pixel_rays, screen_extent
 
 FRUSTUM_WIDEN = 1.15
@@ -101,6 +102,18 @@ THIN = {
 }
 CAPS = {TREE: 320, FLOWER: 1100, TUFT: 420}
 
+# Sprite levels. Each kind's images come at several resolutions (art.py), and a batch is drawn at
+# the finest level whose image is at most LEVEL_MINIFY times as tall as a sprite of the kind's mean
+# size shows at the batch's nearest distance: an image is minified at most that much where it is
+# nearest. Flowers and tufts choose by quarter of their cell (chunks.QUARTERED): the same sprites
+# the cell's count draws, split by where they stand, so the thinning is untouched.
+LEVEL_MINIFY = 2.0
+# Rocks: listed where the land under them is fine enough to have a shoreline (SHORE_LEVELS), so
+# that the near water lies round them and no ribbon sorts over them, and nearer than the last
+# distance (metres, nearest point at any frame of the segment): at level 0 nearer than the first,
+# 1 nearer than the second, else 2.
+ROCK_LOD_RANGES = (8.0, 20.0, 50.0)
+
 
 @dataclass
 class Camera:
@@ -117,7 +130,8 @@ class SegmentList:
     chunks: list = field(default_factory=list)  # chunk keys
     skirts: list = field(default_factory=list)  # (chunk key, side)
     water: list = field(default_factory=list)  # water keys
-    sprites: list = field(default_factory=list)  # ((kind, cell), count)
+    sprites: list = field(default_factory=list)  # ((kind, cell, quarter or -1, level), count)
+    rocks: list = field(default_factory=list)  # (rock index, level of detail)
 
 
 def segment_cameras(path):
@@ -256,8 +270,50 @@ def _select_water(cam, leaves):
     return sorted(out)
 
 
-def _select_sprites(batches, bounds, cam):
-    """Each listed batch's count, a kind over its cap fading out short of its `last`."""
+def bounds_of(bounds, key):
+    """A batch key's box: its quarter's, or its cell's for a whole cell (quarter -1)."""
+    return bounds[key[:3]] if key[2] >= 0 else bounds[key[:2]]
+
+
+def sprite_level(kind, distance):
+    """The level a kind's batch is drawn at, its nearest point `distance` metres off."""
+    shows = sum(PROP_SIZE[kind]) / 2 * FOCAL / max(float(distance), 1e-3)
+    heights = art.LEVEL_HEIGHTS[kind]
+    for level, h in enumerate(heights):
+        if h <= LEVEL_MINIFY * shows:
+            return level
+    return len(heights) - 1
+
+
+def _split_levels(picked, bounds, quarters, cam):
+    """((kind, cell), count) to ((kind, cell, quarter, level), count): one entry at the cell's
+    level, or, for a quartered kind whose quarters' levels differ, one per quarter holding some
+    of the cell's first `count`."""
+    split = [(key, n) for key, n in picked if key[0] in chunks.QUARTERED]
+    boxes = [bounds[key + (q,)] for key, _ in split for q in range(4)]
+    near_q = _in_view_and_nearest(boxes, cam)[1].reshape(-1, 4) if boxes else np.zeros((0, 4))
+    whole = [key for key, n in picked if key[0] not in chunks.QUARTERED]
+    near_w = dict(zip(whole, _in_view_and_nearest([bounds[k] for k in whole], cam)[1])) if whole else {}
+    out = []
+    qi = 0
+    for key, n in picked:
+        if key[0] not in chunks.QUARTERED:
+            out.append(((*key, -1, sprite_level(key[0], near_w[key])), n))
+            continue
+        per = np.bincount(quarters[key][:n], minlength=4)
+        levels = [sprite_level(key[0], d) for d in near_q[qi]]
+        qi += 1
+        used = [q for q in range(4) if per[q]]
+        if len({levels[q] for q in used}) == 1:
+            out.append(((*key, -1, levels[used[0]]), n))
+        else:
+            out.extend(((*key, q, levels[q]), int(per[q])) for q in used)
+    return sorted(out)
+
+
+def _select_sprites(batches, bounds, quarters, cam):
+    """Each listed batch's count, a kind over its cap fading out short of its `last`, and the level
+    of detail it is drawn at."""
     keys = sorted(batches)
     in_view, nearest = _in_view_and_nearest([bounds[k] for k in keys], cam)
     out = []
@@ -282,10 +338,24 @@ def _select_sprites(batches, bounds, cam):
         for i, count in zip(members, thin.counts(n, density, area, d, far)):
             if count > 0:
                 out.append((keys[i], int(count)))
-    return sorted(out)
+    return _split_levels(out, bounds, quarters, cam)
 
 
-def bake_segments(meshes, batches, bounds, path):
+def _select_rocks(rocks, cam, leaves):
+    """(rock, level) for the rocks in view over this segment's fine land."""
+    if not rocks:
+        return []
+    fine = np.array([chunks.chunk_rect(k) for k in leaves if k[0] < SHORE_LEVELS]).reshape(-1, 4)
+    in_view, nearest = _in_view_and_nearest([r.bounds() for r in rocks], cam)
+    out = []
+    for i, r in enumerate(rocks):
+        over = ((fine[:, 0] <= r.x) & (r.x < fine[:, 1]) & (fine[:, 2] <= r.z) & (r.z < fine[:, 3])).any()
+        if in_view[i] and over and nearest[i] < ROCK_LOD_RANGES[-1]:
+            out.append((i, int(np.searchsorted(ROCK_LOD_RANGES, nearest[i], side="right"))))
+    return out
+
+
+def bake_segments(meshes, batches, bounds, quarters, rocks, path):
     """Each segment's lists, and for each skirt listed anywhere, the neighbours it must meet."""
     lists = []
     skirts_need = {}
@@ -297,7 +367,8 @@ def bake_segments(meshes, batches, bounds, path):
                 seg.skirts.append((key, side))
                 skirts_need.setdefault((key, side), set()).update(others)
         seg.water = _select_water(cam, seg.chunks)
-        seg.sprites = _select_sprites(batches, bounds, cam)
+        seg.sprites = _select_sprites(batches, bounds, quarters, cam)
+        seg.rocks = _select_rocks(rocks, cam, seg.chunks)
         lists.append(seg)
     return lists, skirts_need
 
@@ -453,7 +524,7 @@ def bake_mirror(meshes, lists, batch_bounds, frames, rows, tall):
                 mirror.skirts = [ks for ks, s in zip(cands, seen) if s]
             cands = [(k, n) for k, n in lst.sprites if k[0] == TREE]
             if cands:
-                seen = _reflection_in_rows([batch_bounds[k] for k, _ in cands], frames[f], rows[f])
+                seen = _reflection_in_rows([bounds_of(batch_bounds, k) for k, _ in cands], frames[f], rows[f])
                 mirror.sprites = [kn for kn, s in zip(cands, seen) if s]
         out.append(mirror)
     return out

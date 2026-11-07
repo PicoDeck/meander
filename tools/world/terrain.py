@@ -76,6 +76,7 @@ class Terrain:
     ground_map: np.ndarray  # what stands on it or flies over it: the land, or the water at 0
     d: np.ndarray  # distance from the river, along x
     vertex_col: np.ndarray  # baked colour times light, rgb in 0..1
+    shadow: np.ndarray  # the sun's share, 0..1: what the rocks are lit with
     forest: np.ndarray
     rock: np.ndarray
     snow: np.ndarray
@@ -157,6 +158,7 @@ def build_terrain():
         ground_map=np.maximum(height, 0.0),
         d=d,
         vertex_col=vertex_col,
+        shadow=shadow,
         forest=forest,
         rock=rock,
         snow=snow,

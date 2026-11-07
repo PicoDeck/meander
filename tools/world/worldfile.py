@@ -18,8 +18,9 @@ mirrorlist[]  6 B  as drawlist[]: what a reflecting frame of the segment draws r
                    skirt meshes of the draw list with a point above 5 m (visibility.MIRROR_MIN_HEIGHT),
                    and its tree batches at the same counts, whose reflection can reach the water rows
 meshes[]      var  in id order: u32 nverts, ntris; f32 bias (drawMesh's, per mesh); u8 kind (0
-                   land, 1 skirt, 2 water), u8 level (a chunk's level of detail; for water, 0 is the
-                   near strip and 1, 2 ribbons); u16 pad; then pc3d_mesh_desc_t's arrays:
+                   land, 1 skirt, 2 water, 3 rock), u8 level (a chunk's or a rock's level of
+                   detail; for water, 0 is the near strip and 1, 2 ribbons); u16 pad; then
+                   pc3d_mesh_desc_t's arrays:
                    f32 xyz[3n], uv[2n]; u16 color[n], idx[3t]; u8 tex[t], flags[t]; pad to 4.
                    No mesh is flagged PC3D_TM_BLEND here: the loader makes near water's twin
 batches[]     8 B  u32 first (index into sprites[]), u32 count
@@ -72,8 +73,11 @@ Drawing it with the C API (sdk/native/os.h), in this order:
 
 Coordinates are the C API's: right-handed, y up, the camera looks along -z at yaw 0. The river
 valley runs towards -z; the design's "z" (a stop at z = 205) is world z = -205. Colours are
-host-order RGB565. Texture slots: meadow, forest, rock, snow, sand, water, sky. Image slots:
-three pines, four flowers, three tufts.
+host-order RGB565. Texture slots: meadow, forest, rock, snow, sand, water, sky. Image slots: the
+pines, then the flowers, then the tufts (PINE_SLOTS, FLOWER_SLOTS, TUFT_SLOTS below), each
+variant at its levels, finest first, so a variant's level k is its first slot + k. A rock is a
+mesh like the land's, placed and lit in the world (it is drawn at the origin like every mesh),
+one mesh per rock and level of detail, kind 3; the app draws it as any other mesh.
 """
 import struct
 from dataclasses import dataclass
@@ -104,11 +108,19 @@ GLOBALS_FMT = "<iiffHHfff"
 
 # Texture slots, in file order; the first five are the land's materials.
 TEX_MEADOW, TEX_FOREST, TEX_ROCK, TEX_SNOW, TEX_SAND, TEX_WATER, TEX_SKY = range(7)
-MESH_LAND, MESH_SKIRT, MESH_WATER = range(3)
-# Image slots, in file order.
-PINE_SLOTS = range(3)
-FLOWER_SLOTS = range(3, 7)
-TUFT_SLOTS = range(7, 10)
+MESH_LAND, MESH_SKIRT, MESH_WATER, MESH_ROCK = range(4)
+# Image slots, in file order: each kind's variants, each at its levels, finest first.
+PINE_VARIANTS, PINE_LEVELS = 3, 2
+FLOWER_KINDS, FLOWER_LEVELS = 4, 3
+TUFT_VARIANTS, TUFT_LEVELS = 3, 2
+PINE_SLOTS = range(0, PINE_VARIANTS * PINE_LEVELS)
+FLOWER_SLOTS = range(PINE_SLOTS.stop, PINE_SLOTS.stop + FLOWER_KINDS * FLOWER_LEVELS)
+TUFT_SLOTS = range(FLOWER_SLOTS.stop, FLOWER_SLOTS.stop + TUFT_VARIANTS * TUFT_LEVELS)
+
+
+def image_slot(slots, levels, variant, level=0):
+    """The slot of a variant's level, in a kind's slots with `levels` levels to a variant."""
+    return slots.start + variant * levels + level
 
 
 @dataclass

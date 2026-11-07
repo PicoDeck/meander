@@ -1,36 +1,56 @@
-"""Placeholder art, regenerated from the mockup's seeds: tile textures, sprites and the sky.
+"""The art: tile modulators and sprite images made from PixelLab's PNGs, which
+tools/assets/manifest.json names (assets/prompts.md has how each was made), and the sky
+panorama, procedural from the mockup's seeds.
 
 Every tile is a modulator: a texel times the vertex colour, which carries the colour itself. The
 C API takes a texel at its maximum times a vertex colour at its maximum as x1.5, so a modulator's
 mean belongs at 2/3 of the maximum, or the whole world shifts in brightness. Only vertex colours
 are fogged, so water's colour is in its vertices too (water_colour), or far water would stay as
-saturated as near water."""
+saturated as near water. A tile's PNG is made to repeat (_seamless) and its contrast set to the
+manifest's, then divided by its mean, channel by channel: what is left is its pattern.
+
+A sprite's PNG is cut to what it draws, evened to whole pairs of pixels (a row added at the top, a
+column at the right), so that it stands on its bottom row (a sprite stands on its point's ground,
+centred size / 2 above it) and fills its box, as no pixel of the box is free to draw; then made at
+each of its kind's levels, finest first: that image, then halves (flowers' last level 12 rows or
+so, about 8 x 12). Where the alpha is under half the pixel is the key colour, KEY, which no opaque
+pixel may be."""
 import functools
+import json
 import math
+from pathlib import Path
 
 import numpy as np
-from scipy.ndimage import gaussian_filter
+from PIL import Image
 
 from terrain import fbm, smooth
 
+ROOT = Path(__file__).resolve().parent.parent.parent
+MANIFEST = ROOT / "tools" / "assets" / "manifest.json"
 KEY = 0xF81F
 TILE_NAMES = ("meadow", "forest", "rock", "snow", "sand", "water")
 TEXEL_MAX_MEANS = 1.5  # a texel at its maximum times a vertex colour at its maximum
+TILE_SIDE = 64
 
-FLOWER_COLS = np.array([[0.98, 0.42, 0.68], [1.0, 0.84, 0.18], [0.98, 0.98, 0.92], [0.62, 0.42, 0.95]])
 FOG = np.array([0.76, 0.78, 0.82])
 HORIZON = np.array([0.99, 0.82, 0.62])
 MID = np.array([0.66, 0.76, 0.88])
 ZENITH = np.array([0.22, 0.40, 0.72])
 
-_PALETTES = (
-    ([[0.29, 0.44, 0.14], [0.36, 0.53, 0.17], [0.43, 0.60, 0.20], [0.52, 0.67, 0.24], [0.61, 0.72, 0.30]], 1, 0.8),
-    ([[0.05, 0.13, 0.07], [0.08, 0.19, 0.10], [0.12, 0.26, 0.13], [0.17, 0.33, 0.16]], 2, 1.4),
-    ([[0.28, 0.25, 0.23], [0.38, 0.34, 0.31], [0.47, 0.43, 0.39], [0.58, 0.54, 0.49]], 3, 1.1),
-    ([[0.80, 0.84, 0.92], [0.90, 0.92, 0.96], [0.97, 0.98, 1.0]], 4, 1.4),
-    ([[0.55, 0.48, 0.36], [0.65, 0.58, 0.44], [0.74, 0.67, 0.52]], 5, 0.8),
-    ([[0.20, 0.42, 0.56], [0.26, 0.50, 0.64], [0.33, 0.58, 0.72], [0.62, 0.82, 0.92]], 6, 0.9),
+# Sprite kinds in image slot order (worldfile.py's PINE_SLOTS, FLOWER_SLOTS, TUFT_SLOTS), as
+# chunks.py numbers them (TREE, FLOWER, TUFT): the manifest's list, and the levels after the first:
+# "half", or a height in rows (the width the nearest to the image's shape, of 11 to 13 rows).
+SPRITE_KINDS = (
+    ("pines", ("half",)),
+    ("flowers", ("half", 12)),
+    ("tufts", ("half",)),
 )
+ALPHA_LEVEL = 0.4  # coverage at which a smaller level's pixel is drawn: thin stems survive a halving
+
+
+@functools.cache
+def manifest():
+    return json.loads(MANIFEST.read_text())
 
 
 def rgb565(col):
@@ -42,12 +62,21 @@ def rgb565(col):
     return (r << 11) | (g << 5) | b
 
 
-def _pixel_tile(pal, seed, blob):
-    r = np.random.default_rng(seed)
-    n = gaussian_filter(r.normal(size=(64, 64)), blob, mode="wrap")
-    n = (n - n.min()) / (n.max() - n.min())
-    idx = np.clip((n * len(pal)).astype(int), 0, len(pal) - 1)
-    return np.array(pal)[idx]
+def _load(entry, mode):
+    return np.asarray(Image.open(ROOT / entry["file"]).convert(mode), dtype=np.float64) / 255.0
+
+
+# ── Tiles ────────────────────────────────────────────────────────────────────
+
+
+def _seamless(t):
+    """The tile made to repeat: blended with itself moved half a tile each way, the moved copy
+    weighing most at the edges, where its own middle (which repeats) lies."""
+    n = t.shape[0]
+    ramp = 1.0 - np.abs(np.arange(n) + 0.5 - n / 2) / (n / 2)
+    w = (ramp[:, None] * ramp[None, :])[..., None]
+    moved = np.roll(t, (n // 2, n // 2), axis=(0, 1))
+    return t * w + moved * (1 - w)
 
 
 def _mips(t):
@@ -86,11 +115,32 @@ def _quantise_modulator(m):
     return px
 
 
+LUMA = np.array([0.30, 0.59, 0.11])
+
+
+@functools.cache
+def _tile_source(name):
+    """A tile's PNG, inside its frame and at 64 x 64, made to repeat, its contrast set so that as a modulator (divided by its mean)
+    its brightness varies by the manifest's `detail` (a standard deviation): how strongly the
+    pattern shows over the vertex colours. The placeholder's ran from 0.04 (snow) to 0.21 (forest)."""
+    entry = manifest()["tiles"][name]
+    img = Image.open(ROOT / entry["file"]).convert("RGB")
+    # PixelLab framed its textures: `inset` pixels each side are the frame, not the texture.
+    inset = int(entry.get("inset", 0))
+    img = img.crop((inset, inset, img.width - inset, img.height - inset))
+    if img.size != (TILE_SIDE, TILE_SIDE):
+        img = img.resize((TILE_SIDE, TILE_SIDE), Image.Resampling.BICUBIC)
+    t = _seamless(np.asarray(img, dtype=np.float64) / 255.0)
+    mean = t.reshape(-1, 3).mean(axis=0)
+    spread = float(((t / mean) @ LUMA).std())
+    return mean + (t - mean) * (float(entry["detail"]) / max(spread, 1e-6))
+
+
 def build_tiles():
     """Each tile's five mips (64 .. 4) as one flat RGB565 array, in texture slot order."""
     tiles = []
-    for pal, seed, blob in _PALETTES:
-        levels = _biased_mips(_pixel_tile(pal, seed, blob))
+    for name in TILE_NAMES:
+        levels = _biased_mips(np.clip(_tile_source(name), 0.0, None))
         packed = [_quantise_modulator(m / m.reshape(-1, 3).mean(axis=0)) for m in levels]
         tiles.append(np.concatenate([p.ravel() for p in packed]))
     return tiles
@@ -99,89 +149,101 @@ def build_tiles():
 @functools.cache
 def water_colour():
     """The water tile's mean colour, RGB565: what water's vertices carry."""
-    pal, seed, blob = _PALETTES[TILE_NAMES.index("water")]
-    return int(rgb565(_pixel_tile(pal, seed, blob).reshape(-1, 3).mean(axis=0)))
+    entry = manifest()["tiles"]["water"]
+    col = entry.get("colour")
+    if col is None:
+        col = _tile_source("water").reshape(-1, 3).mean(axis=0)
+    return int(rgb565(np.array(col, dtype=float)))
 
 
 # ── Sprites ──────────────────────────────────────────────────────────────────
-PINE_SIZE, FLOWER_SIZE, TUFT_SIZE = (40, 88), (16, 26), (22, 16)  # width, height
 
 
-def _pine_sprite(w=PINE_SIZE[0], h=PINE_SIZE[1], seed=0):
-    r = np.random.default_rng(seed)
-    img = np.zeros((h, w, 4))
-    for y in range(h - 10):
-        layer = (y % 15) / 15.0
-        half = (y / (h - 10)) * (w / 2 - 1) * (0.62 + 0.38 * layer)
+def _cut(rgba):
+    """What the image draws (alpha over half), cut out, a row added at the top and a column at the
+    right where they are odd, so that a halving is exact."""
+    drawn = rgba[..., 3] > 0.5
+    rows, cols = np.nonzero(drawn.any(axis=1))[0], np.nonzero(drawn.any(axis=0))[0]
+    cut = rgba[rows[0]:rows[-1] + 1, cols[0]:cols[-1] + 1]
+    h, w = cut.shape[0] + cut.shape[0] % 2, cut.shape[1] + cut.shape[1] % 2
+    out = np.zeros((h, w, 4))
+    out[h - cut.shape[0]:, :cut.shape[1]] = cut
+    out[..., 3] = (out[..., 3] > 0.5).astype(float)
+    return out
+
+
+def _small_size(first, rows):
+    """(width, height) of a small level about `rows` tall: of rows - 1 .. rows + 1, the one whose
+    whole width keeps the image's shape best."""
+    aspect = first.shape[1] / first.shape[0]
+    best = min(((max(1, round(h * aspect)), h) for h in (rows - 1, rows, rows + 1)),
+               key=lambda wh: (abs(wh[0] / wh[1] / aspect - 1), abs(wh[1] - rows)))
+    return best
+
+
+def _resample(rgba, w, h):
+    """A smaller level: each pixel the alpha-weighted mean colour of what it covers, drawn where
+    the covered area is at least ALPHA_LEVEL drawn."""
+    a = rgba[..., 3:4]
+    pre = np.concatenate((rgba[..., :3] * a, a), axis=-1)
+    sy, sx = rgba.shape[0] / h, rgba.shape[1] / w
+    out = np.zeros((h, w, 4))
+    for y in range(h):
         for x in range(w):
-            dx = x + 0.5 - w / 2
-            if abs(dx) <= half + r.normal(0, 0.8):
-                lit = 0.5 + 0.55 * (-dx / max(half, 1)) * 0.6 + 0.24 * layer + r.normal(0, 0.09)
-                img[y, x, :3] = np.array([0.10, 0.27, 0.13]) * (0.55 + 0.95 * max(lit, 0.05))
-                img[y, x, 3] = 1
-    for y in range(h - 12, h):
-        for x in range(w // 2 - 2, w // 2 + 2):
-            img[y, x] = [0.24, 0.17, 0.11, 1]
-    return img
+            y0, y1 = y * sy, min((y + 1) * sy, rgba.shape[0])
+            x0, x1 = x * sx, min((x + 1) * sx, rgba.shape[1])
+            iy = np.arange(int(math.floor(y0)), int(math.ceil(y1)))
+            ix = np.arange(int(math.floor(x0)), int(math.ceil(x1)))
+            wy = np.minimum(iy + 1, y1) - np.maximum(iy, y0)
+            wx = np.minimum(ix + 1, x1) - np.maximum(ix, x0)
+            wgt = wy[:, None] * wx[None, :]
+            block = pre[np.ix_(iy, ix)]
+            cover = (block[..., 3] * wgt).sum() / wgt.sum()
+            if cover >= ALPHA_LEVEL:
+                out[y, x, :3] = (block[..., :3] * wgt[..., None]).sum(axis=(0, 1)) / (block[..., 3] * wgt).sum()
+                out[y, x, 3] = 1.0
+    return out
 
 
-def _flower_sprite(col, seed):
-    r = np.random.default_rng(seed)
-    w, h = FLOWER_SIZE
-    img = np.zeros((h, w, 4))
-    for y in range(9, h):
-        x = 8 + int(round(1.2 * math.sin(y * 0.4 + seed)))
-        img[y, x] = [0.22, 0.46, 0.16, 1]
-    for _ in range(2):
-        y0 = int(r.integers(14, 22))
-        side = int(r.choice([-1, 1]))
-        for i in range(4):
-            yy, xx = y0 - i // 2, 8 + side * i
-            img[yy, xx] = [0.30, 0.55, 0.19, 1]
-    c = np.array(col)
-    for dy in range(-4, 5):
-        for dx in range(-4, 5):
-            rr = math.hypot(dx, dy)
-            if rr <= 4.2:
-                shade = 1.0 if (dx - dy) % 3 else 0.8
-                if rr < 1.6:
-                    img[5 + dy, 8 + dx] = [0.98, 0.78, 0.2, 1]
-                else:
-                    img[5 + dy, 8 + dx, :3] = c * shade
-                    img[5 + dy, 8 + dx, 3] = 1
-    return img
-
-
-def _tuft_sprite(seed):
-    r = np.random.default_rng(seed)
-    w, h = TUFT_SIZE
-    img = np.zeros((h, w, 4))
-    for _ in range(11):
-        x = r.uniform(3, w - 4)
-        lean = r.uniform(-0.45, 0.45)
-        tall = int(r.integers(7, h))
-        g = r.uniform(0.75, 1.25)
-        for i in range(tall):
-            xx = int(x + lean * i)
-            if 0 <= xx < w:
-                img[h - 1 - i, xx, :3] = np.array([0.30, 0.50, 0.14]) * g * (0.72 + 0.5 * i / tall)
-                img[h - 1 - i, xx, 3] = 1
-    return img
-
-
-def _keyed(img):
-    px = rgb565(img[..., :3])
+def _keyed(rgba):
+    px = rgb565(rgba[..., :3])
     px[px == KEY] = KEY - 1
-    px[img[..., 3] <= 0.5] = KEY
+    px[rgba[..., 3] <= 0.5] = KEY
     return px
 
 
+@functools.cache
+def _sprite_levels():
+    """Every sprite image in slot order as RGBA floats, and per kind its levels' heights."""
+    images, heights = [], []
+    for name, levels in SPRITE_KINDS:
+        tallest = [0] * (len(levels) + 1)
+        for entry in manifest()[name]:
+            first = _cut(_load(entry, "RGBA"))
+            # A manifest's `tint` scales the colour, channel by channel: what PixelLab drew, set to
+            # the world's light (its tufts came out greyer than the meadow they stand in).
+            first[..., :3] = np.clip(first[..., :3] * np.array(entry.get("tint", (1.0, 1.0, 1.0))), 0.0, 1.0)
+            made = [first]
+            for lv in levels:
+                w, h = (made[-1].shape[1] // 2, made[-1].shape[0] // 2) if lv == "half" else _small_size(first, lv)
+                made.append(_resample(first, w, h))
+            images.extend(made)
+            tallest = [max(t, m.shape[0]) for t, m in zip(tallest, made)]
+        heights.append(tuple(tallest))
+    return images, tuple(heights)
+
+
 def build_images():
-    """Sprite images in slot order, as (height, width) RGB565 arrays: pines, flowers, tufts."""
-    imgs = [_pine_sprite(seed=s) for s in range(3)]
-    imgs += [_flower_sprite(FLOWER_COLS[i], i + 20) for i in range(4)]
-    imgs += [_tuft_sprite(s + 40) for s in range(3)]
-    return [_keyed(i) for i in imgs]
+    """Sprite images in slot order, as (height, width) RGB565 arrays: pines, flowers, tufts, each
+    variant at its levels."""
+    return [_keyed(im) for im in _sprite_levels()[0]]
+
+
+# Per slot, an image's width over its height: where a sprite's box lands on screen.
+ASPECT = np.array([im.shape[1] / im.shape[0] for im in _sprite_levels()[0]])
+# Per kind (TREE, FLOWER, TUFT), its levels' image heights, the tallest of its variants: what a
+# level is chosen by (visibility.py).
+LEVEL_HEIGHTS = _sprite_levels()[1]
 
 
 # ── Sky ──────────────────────────────────────────────────────────────────────

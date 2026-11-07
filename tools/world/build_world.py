@@ -79,8 +79,9 @@ def bake(quiet=False):
 
     meshes = chunks.TerrainMeshes(terrain)
     props = chunks.scatter_props(terrain, path)
-    batches, batch_bounds = chunks.prop_batches(terrain, props)
-    lists, skirts_need = visibility.bake_segments(meshes, batches, batch_bounds, path)
+    batches, batch_bounds, quarters = chunks.prop_batches(terrain, props)
+    rocks = chunks.place_rocks(terrain, path)
+    lists, skirts_need = visibility.bake_segments(meshes, batches, batch_bounds, quarters, rocks, path)
     say(f"visibility: {time.time() - t0:.1f} s")
 
     # Only what some segment draws goes in the file.
@@ -99,13 +100,16 @@ def bake(quiet=False):
         add_mesh(("s", key, side), meshes.skirt(key, side, sorted(skirts_need[(key, side)])))
     for tag in sorted({("w", key) for seg in lists for key in seg.water}):
         add_mesh(tag, chunks.water_mesh(tag[1]))
+    for tag in sorted({("r", i, lod) for seg in lists for i, lod in seg.rocks}):
+        add_mesh(tag, chunks.rock_mesh(terrain, rocks[tag[1]], tag[2]))
 
     batch_ids, batch_table, sprite_arrays, first = {}, [], [], 0
     for k in sorted({k for seg in lists for k, _ in seg.sprites}):
+        sprites = chunks.level_batch(batches, quarters, k)
         batch_ids[k] = len(batch_table)
-        batch_table.append((first, len(batches[k])))
-        sprite_arrays.append(batches[k])
-        first += len(batches[k])
+        batch_table.append((first, len(sprites)))
+        sprite_arrays.append(sprites)
+        first += len(sprites)
 
     frames = np.zeros(camera_path.FRAMES, dtype=worldfile.FRAME_DT)
     frames["eye"] = np.column_stack((path["x"], path["y"], -path["z"]))
@@ -126,7 +130,8 @@ def bake(quiet=False):
     say(f"reflection: {time.time() - t0:.1f} s")
 
     def entries_of(seg, cam):
-        """A list's draw entries, furthest first within each group: water, land and skirts, sprites."""
+        """A list's draw entries, furthest first within each group: water, land, skirts and rocks,
+        sprites."""
         entries = []
         for key in seg.water:
             entries.append((-1e9, _draw_order(cam, chunks.water_bounds(key)), mesh_ids[("w", key)], NONE, 0))
@@ -139,8 +144,12 @@ def bake(quiet=False):
                 continue
             bounds = meshes.bounds[key[0]][key[2] * chunks.chunks_per_side(key[0]) + key[1]]
             entries.append((0.0, _draw_order(cam, bounds), mid, NONE, 0))
+        for i, lod in seg.rocks:
+            mid = mesh_ids[("r", i, lod)]
+            if mid is not None:
+                entries.append((0.0, _draw_order(cam, rocks[i].bounds()), mid, NONE, 0))
         for k, count in seg.sprites:
-            entries.append((1.0, _draw_order(cam, batch_bounds[k]), NONE, batch_ids[k], count))
+            entries.append((1.0, _draw_order(cam, visibility.bounds_of(batch_bounds, k)), NONE, batch_ids[k], count))
         entries.sort(key=lambda e: e[:3])
         return [e[2:] for e in entries]
 
@@ -190,17 +199,21 @@ def bake(quiet=False):
 
 
 def budget_table(world):
-    """The budget per section: triangles and sprites a segment lists, and its draw calls."""
-    lines = ["| section | tris max | tris mean | trees max | flowers max | tufts max | sprites max | sprites mean | meshes max |",
-             "|---|---|---|---|---|---|---|---|---|"]
+    """The budget per section: triangles (rocks' included) and sprites a segment lists, its rocks,
+    and its draw calls."""
+    lines = ["| section | tris max | tris mean | rocks max | rock tris max | trees max | flowers max | tufts max | "
+             "sprites max | sprites mean | meshes max |",
+             "|---|---|---|---|---|---|---|---|---|---|---|"]
     for row in world.sections:
         first, last = int(row["first_frame"]), int(row["last_frame"])
-        tris, sprites, trees, flowers, tufts, draws = [], [], [], [], [], []
+        tris, sprites, trees, flowers, tufts, draws, rocks, rock_tris = [], [], [], [], [], [], [], []
         for seg in range(first // world.segment_frames, last // world.segment_frames + 1):
             entries = world.segment_entries(seg)
             ids = [int(e["mesh"]) for e in entries if e["mesh"] != NONE]
             tris.append(sum(world.meshes[i].ntris for i in ids))
             draws.append(len(ids))
+            rocks.append(sum(world.meshes[i].kind == worldfile.MESH_ROCK for i in ids))
+            rock_tris.append(sum(world.meshes[i].ntris for i in ids if world.meshes[i].kind == worldfile.MESH_ROCK))
             counts = [0, 0, 0]
             for e in entries:
                 if e["batch"] != NONE:
@@ -211,8 +224,9 @@ def budget_table(world):
             tufts.append(counts[2])
             sprites.append(sum(counts))
         name = row["name"].decode()
-        lines.append(f"| {name} | {max(tris)} | {sum(tris) / len(tris):.0f} | {max(trees)} | {max(flowers)} | "
-                     f"{max(tufts)} | {max(sprites)} | {sum(sprites) / len(sprites):.0f} | {max(draws)} |")
+        lines.append(f"| {name} | {max(tris)} | {sum(tris) / len(tris):.0f} | {max(rocks)} | {max(rock_tris)} | "
+                     f"{max(trees)} | {max(flowers)} | {max(tufts)} | {max(sprites)} | {sum(sprites) / len(sprites):.0f} | "
+                     f"{max(draws)} |")
     return "\n".join(lines)
 
 
@@ -228,11 +242,12 @@ def main():
     out.write_bytes(blob)
     if not args.quiet:
         world = worldfile.read_world(out)
-        kinds = [sum(m.kind == k for m in world.meshes) for k in (worldfile.MESH_LAND, worldfile.MESH_SKIRT, worldfile.MESH_WATER)]
+        kinds = [sum(m.kind == k for m in world.meshes)
+                 for k in (worldfile.MESH_LAND, worldfile.MESH_SKIRT, worldfile.MESH_WATER, worldfile.MESH_ROCK)]
         near = sum(m.kind == worldfile.MESH_WATER and m.level == chunks.WATER_NEAR for m in world.meshes)
         reflecting = int((world.frames["water_row0"] <= world.frames["water_row1"]).sum())
         print(f"{out}: {len(blob)} bytes, {len(world.meshes)} meshes ({kinds[0]} land, {kinds[1]} skirts, "
-              f"{kinds[2]} water, {near} of it near), largest {max(m.nverts for m in world.meshes)} vertices, "
+              f"{kinds[2]} water, {near} of it near, {kinds[3]} rocks), largest {max(m.nverts for m in world.meshes)} vertices, "
               f"{len(world.batches)} batches, {len(world.sprites)} sprites, {len(world.drawlist)} draw entries, "
               f"{len(world.mirrorlist)} mirror entries, {reflecting} frames reflect, {time.time() - t0:.1f} s")
         print(budget_table(world))

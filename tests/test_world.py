@@ -16,7 +16,8 @@ sys.path.insert(0, str(ROOT / "tools" / "world"))
 import visibility  # noqa: E402
 import worldfile  # noqa: E402
 from worldfile import (  # noqa: E402
-    FLOWER_SLOTS, MESH_LAND, MESH_SKIRT, MESH_WATER, NONE, PINE_SLOTS, TEX_SKY, TEX_WATER, TUFT_SLOTS,
+    FLOWER_SLOTS, MESH_LAND, MESH_ROCK, MESH_SKIRT, MESH_WATER, NONE, PINE_SLOTS, TEX_ROCK, TEX_SKY, TEX_WATER,
+    TUFT_SLOTS,
 )
 
 PC3D_TM_BLEND = 1
@@ -473,9 +474,9 @@ def test_no_terrain_under_water(world):
 
 def test_triangles_face_the_way_the_api_needs(world):
     """Counter-clockwise from the front, in a right-handed world: land and water up. (Skirts: the
-    crack test checks they face the neighbour.)"""
+    crack test checks they face the neighbour; rocks face outwards, test_rocks.)"""
     for m in world.meshes:
-        if m.kind == MESH_SKIRT:
+        if m.kind in (MESH_SKIRT, MESH_ROCK):
             continue
         a, b, c = (m.xyz[m.idx[:, k]].astype(float) for k in range(3))
         ny = np.cross(b - a, c - a)[:, 1]
@@ -629,7 +630,7 @@ def test_sky_and_globals(world):
 
 def test_every_image_is_keyed(world):
     """Each image has a key, and both keyed (hole) and opaque pixels."""
-    assert len(world.images) == 10
+    assert len(world.images) == TUFT_SLOTS.stop
     for im in world.images:
         assert im.key != 0
         hole = im.pixels == im.key
@@ -754,3 +755,59 @@ def test_nothing_tall_left_out_of_the_reflection(world, terrain):
             assert not missing, f"frame {frame}: tall meshes {sorted(set(missing))} reflect but are not mirrored"
             checked += len(p)
     assert checked > 1000, f"only {checked} reflected points checked"
+
+
+# ── Rocks ──────────────────────────────────────────────────────────────────
+
+ROCK_MAX_TRIS = 300
+ROCK_NEAREST = 3.0  # metres: no rock comes nearer the eye at any frame of a segment that lists it
+
+
+def rock_ids(world):
+    return [i for i, m in enumerate(world.meshes) if m.kind == MESH_ROCK]
+
+
+def test_rocks(world, terrain):
+    """About 60 rocks along the river, each at its levels of detail: at most 300 triangles a mesh,
+    the rock tile, nothing below the water or the land under it, facing outwards, sorted a little
+    nearer than they are (a negative bias), and within 16 m of the river's line. Rocks are not
+    mirrored (test_mirror_list_is_tall_only allows land and skirts only)."""
+    ids = rock_ids(world)
+    centres = []
+    for i in ids:
+        m = world.meshes[i]
+        assert m.ntris <= ROCK_MAX_TRIS and m.level in (0, 1, 2)
+        assert (m.tex == TEX_ROCK).all() and not m.flags.any()
+        assert m.bias < 0
+        p = m.xyz.astype(float)
+        assert p[:, 1].min() >= 0.0, f"rock mesh {i} reaches under the water"
+        ground = terrain.height_at(p[:, 0], -p[:, 2])
+        assert (p[:, 1] >= ground - 0.35).all(), f"rock mesh {i} reaches under the land"
+        a, b, c = (p[m.idx[:, k]] for k in range(3))
+        n = np.cross(b - a, c - a)
+        out = (a + b + c) / 3 - p.mean(axis=0)
+        assert (np.einsum("ij,ij->i", n, out) > 0).mean() > 0.8, f"rock mesh {i} faces inwards"
+        centres.append((float(p[:, 0].mean()), float(-p[:, 2].mean())))
+    distinct = []
+    for x, z in centres:
+        if all(math.hypot(x - dx, z - dz) > 0.8 for dx, dz in distinct):
+            distinct.append((x, z))
+    assert 45 <= len(distinct) <= 70, f"{len(distinct)} rocks"
+    for x, z in distinct:
+        assert abs(x - river_x(z)) < 16.0, (x, z)
+
+
+def test_no_rock_too_near_the_camera(world):
+    ids = set(rock_ids(world))
+    worst = (np.inf, None)
+    for seg in range(len(world.segments)):
+        listed = [int(e["mesh"]) for e in world.segment_entries(seg) if int(e["mesh"]) in ids]
+        if not listed:
+            continue
+        eyes = world.frames["eye"][seg * 15:(seg + 1) * 15].astype(float)
+        for i in listed:
+            p = world.meshes[i].xyz.astype(float)
+            d = np.linalg.norm(p[None, :, :] - eyes[:, None, :], axis=2).min()
+            if d < worst[0]:
+                worst = (float(d), seg)
+    assert worst[0] >= ROCK_NEAREST, f"segment {worst[1]}: a rock {worst[0]:.2f} m from the eye"
