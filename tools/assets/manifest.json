@@ -1,0 +1,256 @@
+{
+  "_about": "Every generated source the world build reads, with its sha256: tiles and sprites from PixelLab (tools/assets/pixellab_gen.py), rocks from Tripo3D (tools/assets/tripo_gen.py) and the levels mesh_bake.py made of them. assets/prompts.md has how each was made.",
+  "tiles": {
+    "meadow": {
+      "file": "assets/src/pixellab/tile_meadow_01.png",
+      "sha256": "14c7f3a16d451967b2aebcfbf1e0265f6b80a253f145e71210ab22dbac21eb89",
+      "inset": 3,
+      "detail": 0.111
+    },
+    "forest": {
+      "file": "assets/src/pixellab/tile_forest_15.png",
+      "sha256": "1095d9b5fa4366d010410273e9eb2f9595cfbe8c80b2ca1088e6fe862ce46658",
+      "inset": 3,
+      "detail": 0.207
+    },
+    "rock": {
+      "file": "assets/src/pixellab/tile_rock_14.png",
+      "sha256": "0b193ce1cf5a7682864600ea1be6d764391d10052a813557f0b2787d2c9f40a4",
+      "inset": 3,
+      "detail": 0.157
+    },
+    "snow": {
+      "file": "assets/src/pixellab/tile_snow_08.png",
+      "sha256": "cada8840191039563c3cb46015274670a58005899218cf0262fe07b1e28c2ff9",
+      "inset": 3,
+      "detail": 0.038
+    },
+    "sand": {
+      "file": "assets/src/pixellab/tile_sand_12.png",
+      "sha256": "2b30e4949694da313ca75c07ab90b01e69243da7d2f816145e4aa65bb115c862",
+      "inset": 3,
+      "detail": 0.09
+    },
+    "water": {
+      "file": "assets/src/pixellab/tile_water_04.png",
+      "sha256": "6dbab9cbaf8da7e45d06ba6833782341a4633176faa68e64ae0ff8d6d8eca423",
+      "inset": 3,
+      "detail": 0.174,
+      "colour": [
+        0.318,
+        0.561,
+        0.698
+      ]
+    }
+  },
+  "pines": [
+    {
+      "file": "assets/src/pixellab/pine_00.png",
+      "sha256": "100d172617378d47e4390fda661fd5646ca1516e9a78364f5aa95252683895a3",
+      "tint": [
+        1.1,
+        1.4,
+        1.05
+      ]
+    },
+    {
+      "file": "assets/src/pixellab/pine_02.png",
+      "sha256": "e3baab63da3548b68f17c4c584df950282c7611b15258f03c89a2d72a6eda301",
+      "tint": [
+        1.1,
+        1.4,
+        1.05
+      ]
+    },
+    {
+      "file": "assets/src/pixellab/pine_03.png",
+      "sha256": "2acc0ccf5cfe9a09a1f1ecab2fcf3cabadd17f934dade8951812e21fcd1c4a14",
+      "tint": [
+        1.1,
+        1.4,
+        1.05
+      ]
+    }
+  ],
+  "flowers": [
+    {
+      "file": "assets/src/pixellab/flower_pink_07.png",
+      "sha256": "b374f9210f28ea2fff27b89085cf1ef7cd1570b7850e93cf59ecf3e6e2b7f653",
+      "kind": "pink cosmos"
+    },
+    {
+      "file": "assets/src/pixellab/flower_buttercup_08.png",
+      "sha256": "ca497a0f24864d79f2aa91ff590c00059ab1a3ba4daf064cef1919d4c172642d",
+      "kind": "buttercup"
+    },
+    {
+      "file": "assets/src/pixellab/flower_daisy_00.png",
+      "sha256": "b9867829b204309bef414bb2d8697949d70803141f272069cdc4e2c564e07e5e",
+      "kind": "ox-eye daisy"
+    },
+    {
+      "file": "assets/src/pixellab/flower_aster_01.png",
+      "sha256": "fa0bbe04eb3946121013617f0512892371966c8dd82ce9c015d6b29ebfd22b33",
+      "kind": "aster"
+    }
+  ],
+  "tufts": [
+    {
+      "file": "assets/src/pixellab/tuft_16.png",
+      "sha256": "c84a96f05ecfd29852c4eea537eb8e9d519ad5fbf85fa789ea040ceff26d986f",
+      "tint": [
+        1.1,
+        1.3,
+        0.85
+      ]
+    },
+    {
+      "file": "assets/src/pixellab/tuft_19.png",
+      "sha256": "c50fdefa587068941dee685e82073877f1deb772cc07121c1d0d214175ff2b35",
+      "tint": [
+        1.1,
+        1.3,
+        0.85
+      ]
+    },
+    {
+      "file": "assets/src/pixellab/tuft_20.png",
+      "sha256": "5f233d6493761ab03620b85cb8265972f528008ab23a622af476a44f9c6ca72c",
+      "tint": [
+        1.1,
+        1.3,
+        0.85
+      ]
+    }
+  ],
+  "rocks": [
+    {
+      "name": "rock_a",
+      "kind": "rock",
+      "source": {
+        "file": "assets/src/tripo/rock_a.glb",
+        "sha256": "14599ccc2685c0d231790a000cc81470746e1d1ca69202a3848db6e339fee7b4"
+      },
+      "preview": {
+        "file": "assets/src/tripo/rock_a_preview.png",
+        "sha256": "842cc37702a5be9c1bffd7900aebbf4166dcdf309bb3b3062020cac1dd06867a"
+      },
+      "baked": {
+        "file": "assets/rocks/rock_a.npz",
+        "sha256": "b81f951c73d5be2befbfb4a9258ce0590f461d6c78402054ccae020b39675441"
+      }
+    },
+    {
+      "name": "rock_b",
+      "kind": "rock",
+      "source": {
+        "file": "assets/src/tripo/rock_b.glb",
+        "sha256": "b0e89f01f02a595b5e414fa6d18a2f9c2c268041be845b23ed9d9cc86d4b44b1"
+      },
+      "preview": {
+        "file": "assets/src/tripo/rock_b_preview.png",
+        "sha256": "a72c62f0da95cd71ea5d78cd1f8590abe1b8a5c0b80ed921ba537e5b5b136006"
+      },
+      "baked": {
+        "file": "assets/rocks/rock_b.npz",
+        "sha256": "456b934c91145a26e6f1f171e1f1105d2f7e1f393cf39eb3d2fc4683333964c9"
+      }
+    },
+    {
+      "name": "rock_c",
+      "kind": "rock",
+      "source": {
+        "file": "assets/src/tripo/rock_c.glb",
+        "sha256": "f9086cd36ead45978b0af9b1eb9a7be9258d241051fe16078745ede7f7cad1fa"
+      },
+      "preview": {
+        "file": "assets/src/tripo/rock_c_preview.png",
+        "sha256": "54736f0e277ddb291e433610258cf07f8a9234e0d445d0f4596cb0c31306f73d"
+      },
+      "baked": {
+        "file": "assets/rocks/rock_c.npz",
+        "sha256": "54b3d69fd6a4d22168e9f3095c26e62a4467aac3260fb50030a00095561eec92"
+      }
+    },
+    {
+      "name": "rock_d",
+      "kind": "rock",
+      "source": {
+        "file": "assets/src/tripo/rock_d.glb",
+        "sha256": "e80978c703314e19b957984b15cf23d91db3e74f18a3ebf2b6c24adcc549cd8b"
+      },
+      "preview": {
+        "file": "assets/src/tripo/rock_d_preview.png",
+        "sha256": "d9f8bf12119f593223584e3c71f7448e2c6ca97f220ac011d384c55345833de3"
+      },
+      "baked": {
+        "file": "assets/rocks/rock_d.npz",
+        "sha256": "aaf55b2ac5063ed6b6978c258f7bc48b3b4cd0c3a246fa917ed5251ccd1307ff"
+      }
+    },
+    {
+      "name": "rock_e",
+      "kind": "rock",
+      "source": {
+        "file": "assets/src/tripo/rock_e.glb",
+        "sha256": "8c132feb528f689ab48b435414400c615391f54ae3dc1016a8fb4543bf185e2d"
+      },
+      "preview": {
+        "file": "assets/src/tripo/rock_e_preview.png",
+        "sha256": "dd017a170d4e061afa33e89502ec085f3d8d874eba0bd09216c862c45991a925"
+      },
+      "baked": {
+        "file": "assets/rocks/rock_e.npz",
+        "sha256": "bdc52e08ce9c025b238769eae3af545feded6c693366cb8c680438bd63d61cfe"
+      }
+    },
+    {
+      "name": "rock_f",
+      "kind": "rock",
+      "source": {
+        "file": "assets/src/tripo/rock_f.glb",
+        "sha256": "1aad722c9ed90874f39dfc14cb6d471c9359a309ce1bf1cc780a992fb7cbbaf9"
+      },
+      "preview": {
+        "file": "assets/src/tripo/rock_f_preview.png",
+        "sha256": "7ece6806e90990aa2ae986003e12a51a228938bd3fc3abd9846ef1a402bbc928"
+      },
+      "baked": {
+        "file": "assets/rocks/rock_f.npz",
+        "sha256": "2664710477bf0a515951f28f3bb516e53687ad84fc9d251a0700e4375deebb71"
+      }
+    },
+    {
+      "name": "boulder_a",
+      "kind": "boulder",
+      "source": {
+        "file": "assets/src/tripo/boulder_a.glb",
+        "sha256": "b8ca75585b59fdd0d2092f6e0e355b0ec66d0f9633eba8c679938b9ff7b732ba"
+      },
+      "preview": {
+        "file": "assets/src/tripo/boulder_a_preview.png",
+        "sha256": "7d5244d2c77d5bd6bf20429ea0e0956f877624fbd9b9182c2fbf8ccd7de7bc29"
+      },
+      "baked": {
+        "file": "assets/rocks/boulder_a.npz",
+        "sha256": "07c2c94685b7aea7459ebf731831cac503e025ec70f556950f081a9366612132"
+      }
+    },
+    {
+      "name": "boulder_b",
+      "kind": "boulder",
+      "source": {
+        "file": "assets/src/tripo/boulder_b.glb",
+        "sha256": "ec4e96de39747dd514b09d405d23ed33e275816f5c86422c7efed5eef4f5dd0e"
+      },
+      "preview": {
+        "file": "assets/src/tripo/boulder_b_preview.png",
+        "sha256": "dcc9a22609b5e59433365aa8c4a59f036747f9f55b89949d22a84896e7d2354f"
+      },
+      "baked": {
+        "file": "assets/rocks/boulder_b.npz",
+        "sha256": "3aad83d7a9e31763fcdf1ecc73079db8ed2512f801042c858d869123d8eacd2b"
+      }
+    }
+  ]
+}
