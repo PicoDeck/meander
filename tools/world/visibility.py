@@ -105,6 +105,7 @@ THIN = {
 }
 # A kind over its cap gives way furthest first (Thinning.counts). Tufts are capped at 300 (Task 14c;
 # 420 before): grass on grass, the furthest of them hardly show, and each costs its filing and draw.
+# Where the cap already stopped them near (frames 810-899, 6-9 m) the ones it drops there show.
 CAPS = {TREE: 320, FLOWER: 1100, TUFT: 300}
 
 # Sprite levels. Each kind's images come at several resolutions (art.py), and a batch is drawn at
@@ -115,7 +116,7 @@ CAPS = {TREE: 320, FLOWER: 1100, TUFT: 300}
 # draws, split by where they stand, so the thinning is untouched.
 # A level's every row read is a texel line or more, so a finer image costs where it is minified
 # (Task 14c, on the device). Trees leave each level at 1.5x minified, not 2x: the next one there is
-# magnified at most 1.33x, the same tree, and the meadow's forest edge reads half the lines.
+# magnified at most 1.33x, the same tree from a quarter of the texels.
 # Flowers and tufts keep 2x: their half level is a mean of the finest, and drawn magnified across
 # the ending's bed (frames 1470-1680) it read as a pale blur, not as pixel art.
 LEVEL_MINIFY = {TREE: (1.5, 1.5), FLOWER: (2.0, 2.0), TUFT: (2.0,)}
