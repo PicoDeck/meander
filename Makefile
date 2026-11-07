@@ -52,14 +52,17 @@ data/world.bin:
 test:
 	$(PYTHON) -m pytest tests/test_world.py tests/test_assets.py tests/test_asset_tools.py
 
-# The app's pure parts and loaders on the host: stats and formatting, dev.json's parser, and
-# world_load over a fake API (with data/world.bin as well, when it is there).
+# The app's pure parts and loaders on the host: stats and formatting, dev.json's parser and the
+# track's path, world_load over a fake API (with data/world.bin as well, when it is there), and the
+# results screen's music fade over a fake clock.
 test-host:
 	@mkdir -p build/host
 	$(HOSTCC) $(HOST_CFLAGS) tests/test_stats.c src/stats.c -o build/host/test_stats
 	$(HOSTCC) $(HOST_CFLAGS) tests/test_load.c src/world.c src/dev.c -o build/host/test_load
+	$(HOSTCC) $(HOST_CFLAGS) tests/test_screen.c src/screen.c src/stats.c -o build/host/test_screen
 	build/host/test_stats
 	build/host/test_load data/world.bin
+	build/host/test_screen
 
 # The app in PicoDeck's simulator: the tests stage it themselves.
 test-sim:

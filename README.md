@@ -134,7 +134,7 @@ at once, while loading or during the run, and a run that does not finish writes 
 ```
 make            # build/main.elf
 make stage      # build/stage/meander: main.elf, app.json, world.bin, music.qoa when there
-make test-host  # tests/test_stats.c and tests/test_load.c on the host
+make test-host  # tests/test_stats.c, tests/test_load.c and tests/test_screen.c on the host
 make test-sim   # tests/test_smoke.py and tests/test_results.py: the app in PicoDeck's simulator
 make sync-sdk   # copy the SDK from PICODECK; commit the result
 ```

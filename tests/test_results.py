@@ -7,7 +7,13 @@ mid-run. The figures are checked against frames.csv and the app's own arithmetic
 times: the simulator proves the app's logic, never its timing.
 
 tests/fixtures/tone.qoa is 3 s of a 440 Hz tone, 22.05 kHz mono, made with Python's wave module
-(66,150 samples of int(8000 * sin(2 pi 440 i / 22050))) and `qoaconv tone.wav tone.qoa`.
+(66,150 samples of int(8000 * sin(2 pi 440 i / 22050))) and `qoaconv tone.wav tone.qoa`. The
+music tests cut it into the tracks they need (_blip, _broken).
+
+The simulator's audio runs on the wall clock (simulator/CLAUDE.md: virtual time leaves Core 1
+and the audio real-time), while the frames run as fast as the simulator draws them: about 16 ms
+each here. A music test that needs the track to do something mid-run holds the run instead (the
+system menu, or dev.json's hold), so it never depends on how fast the frames are.
 """
 import csv
 import json
@@ -25,6 +31,11 @@ SECTION = {"name", "first_frame", "last_frame", "avg_fps", "low98_fps", "high_fp
            "sprites_avg", "pixels_avg", "fingerprint"}
 
 TONE = ROOT / "tests" / "fixtures" / "tone.qoa"
+# A QOA file: an 8-byte header ("qoaf", samples), then frames of 5,120 samples, each a mono
+# frame's 8-byte header (channels, rate, samples, size), 16 bytes of LMS state and 256 slices.
+QOA_HEADER = 8
+QOA_FRAME = 8 + 16 + 256 * 8
+BLIP_MS = 5120 * 1000 // 22050  # one frame of tone: 232 ms
 
 # The results screen's status line (src/screen.c): "Saved" in green, a failure in amber.
 STATUS_ROWS = range(264, 288)
@@ -256,10 +267,42 @@ def test_missing_music_recorded(card, start_sim):
     no_app_error(sd)
 
 
+def _frame_header(data, at):
+    """(channels, rate, samples) of the QOA frame header at `at`."""
+    return data[at], int.from_bytes(data[at + 1:at + 4], "big"), int.from_bytes(data[at + 4:at + 6], "big")
+
+
+def _blip(tmp_path):
+    """tone.qoa's first frame alone, as a whole file: 5,120 samples, BLIP_MS of tone."""
+    data = TONE.read_bytes()
+    assert data[:4] == b"qoaf" and _frame_header(data, QOA_HEADER) == (1, 22050, 5120), "not tone.qoa's layout"
+    blip = tmp_path / "blip.qoa"
+    blip.write_bytes(b"qoaf" + (5120).to_bytes(4, "big") + data[QOA_HEADER:QOA_HEADER + QOA_FRAME])
+    return blip
+
+
+def _broken(tmp_path):
+    """tone.qoa with its second frame corrupt, where the player ends the stream (a frame it can't
+    decode mid-file finishes it): the track stops BLIP_MS in."""
+    data = bytearray(TONE.read_bytes())
+    second = QOA_HEADER + QOA_FRAME
+    assert _frame_header(data, second)[:2] == (1, 22050), "not the second frame's header: one channel at 22.05 kHz"
+    data[second] = 2  # two channels: not this file's
+    broken = tmp_path / "broken.qoa"
+    broken.write_bytes(data)
+    return broken
+
+
+def _audiostat(sim, field):
+    """One figure of the `audiostat` dev command (src/dev_ops.c), served by the app's poll."""
+    out = sim.call("dev_command", {"cmd": "audiostat"})["output"]
+    return int(re.search(rf"\b{field}=(-?\d+)", out).group(1))
+
+
 def test_music_flag_true(card, start_sim):
-    """dev.json's music names a short QOA on the card: it plays from just before the first frame
-    and loops (3 s of tone, a longer run), so it is still playing after the last one and
-    results.json says "music": true. On the results screen it fades out over 3 s and stops."""
+    """dev.json's music names a QOA on the card: it plays from just before the first frame, is
+    still playing after the last one (3 s of tone outlasts these 20 frames here), and results.json
+    says "music": true. test_music_loops is the one whose track loops."""
     track = f"/data/{APP_ID}/tone.qoa"
     sd = card(dev={"frames_limit": 20, "music": track}, files={track.lstrip("/"): TONE})
     sim = start_sim(sd)
@@ -267,29 +310,73 @@ def test_music_flag_true(card, start_sim):
     assert any(f"MEANDER music: {track}, playing" in line for line in log), log
     res, _ = _read(sd)
     assert res["music"] is True
+    _leave(sim)
+    no_app_error(sd)
+
+
+def test_music_loops(card, start_sim, tmp_path):
+    """A track shorter than the run loops: BLIP_MS of tone under 240 frames. It is still playing
+    after the last frame, so "music": true, only because it went round (a track played once would
+    have ended long before), and the stream counts the loop points (audiostat's stream_loops)."""
+    track = f"/data/{APP_ID}/blip.qoa"
+    sd = card(dev={"frames_limit": 240, "music": track}, files={track.lstrip("/"): _blip(tmp_path)})
+    sim = start_sim(sd)
+    log = _run(sim)
+    assert any(f"MEANDER music: {track}, playing" in line for line in log), log
+    res, _ = _read(sd)
+    assert res["run_ms"] > 4 * BLIP_MS, \
+        f"a {res['run_ms']} ms run is too short to show a {BLIP_MS} ms track looping: raise frames_limit"
+    assert res["music"] is True
+    assert _audiostat(sim, "stream_loops") >= 1
+    _leave(sim)
+    no_app_error(sd)
+
+
+def test_music_fades_out_and_stops(card, start_sim):
+    """On the results screen the music fades out over 3 s and then is stopped: the stream is on at
+    the last frame (dev.json's hold keeps it there, playing, until a key) and off once the fade has
+    ended, while the screen still waits for a key. The fade's volume steps, 100 down to 0, are
+    tests/test_screen.c's: the simulator can't read a player's volume."""
+    track = f"/data/{APP_ID}/tone.qoa"
+    sd = card(dev={"frames_limit": 20, "music": track, "hold": True}, files={track.lstrip("/"): TONE})
+    sim = start_sim(sd)
+    sim.clear_log()
+    sim.launch_app("meander")
+    sim.wait_for_log(r"MEANDER hold", timeout=120)
+    assert sim.call("get_audio_state")["stream_active"] is True, "no music playing at the last frame"
+    sim.keypress("up")  # on to the results screen
+    sim.wait_for_log(r"MEANDER done", timeout=30)
     sim.wait_for_log(r"MEANDER music: faded out", timeout=20)
+    assert sim.call("get_running_app")["running"], "the results screen did not wait for a key"
+    assert sim.call("get_audio_state")["stream_active"] is False, "the fade ended with the music still on"
+    res, _ = _read(sd)
+    assert res["music"] is True
     _leave(sim)
     no_app_error(sd)
 
 
 def test_music_stopping_mid_run_is_not_music(card, start_sim, tmp_path):
     """A track that stops during the run makes no music run: playing at the first frame, but not
-    after the last, so "music": false. Here its second frame is corrupt, where the player ends the
-    stream (a frame it can't decode mid-file finishes it), about a quarter of a second in."""
-    data = bytearray(TONE.read_bytes())
-    second = 8 + 8 + 16 + 256 * 8  # the file header, then a full mono frame: header, state, slices
-    assert (data[second], int.from_bytes(data[second + 1:second + 4], "big")) == (1, 22050), \
-        "not the second frame's header: one channel at 22.05 kHz"
-    data[second] = 2  # two channels: not this file's
-    broken = tmp_path / "broken.qoa"
-    broken.write_bytes(data)
+    after the last, so "music": false. Here it stops BLIP_MS in (_broken).
+
+    The run is held mid-run, the system menu open for 2 s with no frame drawn, so the track stops
+    between the first frame and the last however fast the simulator draws them: its audio runs on
+    the wall clock, and 2 s is over eight times what it plays. The hold marks the run interrupted,
+    which is what shows it came mid-run."""
     track = f"/data/{APP_ID}/broken.qoa"
-    sd = card(dev={"frames_limit": 120, "music": track}, files={track.lstrip("/"): broken})
+    sd = card(dev={"frames_limit": 120, "music": track}, files={track.lstrip("/"): _broken(tmp_path)})
     sim = start_sim(sd)
-    log = _run(sim)
-    assert any(f"MEANDER music: {track}, playing" in line for line in log), log
+    sim.clear_log()
+    sim.launch_app("meander")
+    sim.wait_for_log(re.escape(f"MEANDER music: {track}, playing"), timeout=60)
+    sim.wait_frames(3, timeout=30)
+    sim.keypress("menu")
+    time.sleep(2.0)
+    sim.keypress("esc")  # closes the menu; the run goes on
+    sim.wait_for_log(r"MEANDER done", timeout=120)
     res, _ = _read(sd)
     assert res["frames"] == 120
+    assert res["interrupted"] is True, "the menu did not hold the run"
     assert res["music"] is False
     _leave(sim)
     no_app_error(sd)
