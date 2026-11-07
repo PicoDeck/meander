@@ -577,6 +577,32 @@ def test_no_sprite_on_screen_nearer_than_the_storyboard_allows(world):
     assert worst[0] >= NEAREST_SPRITE_DEPTH, f"frame {worst[1]}: a sprite on screen at {worst[0]:.2f} m"
 
 
+def test_flowers_and_tufts_stop_at_their_last(world):
+    """No flower or tuft is drawn whose batch lies past its kind's last distance
+    (visibility.THIN[kind].last, its nearest point at any frame of the segment): each drawn one stands
+    within that, plus its cell's span, of some eye of the segment. Past it a flower shows under 3 px
+    and costs its filing and its draw all the same (Task 14c)."""
+    import chunks
+
+    for kind, slots in ((chunks.FLOWER, FLOWER_SLOTS), (chunks.TUFT, TUFT_SLOTS)):
+        cell = chunks.PROP_CELL[kind]
+        reach = visibility.THIN[kind].last + math.hypot(cell, cell, cell)
+        worst = (0.0, None)
+        for seg in range(len(world.segments)):
+            listed = [world.batch_sprites(int(e["batch"]), int(e["count"]))
+                      for e in world.segment_entries(seg) if e["batch"] != NONE and e["count"] > 0]
+            s = np.concatenate(listed)
+            s = s[np.isin(s["slot"], list(slots))]
+            if len(s) == 0:
+                continue
+            p = np.column_stack((s["x"], s["y"], s["z"])).astype(float)
+            eyes = world.frames["eye"][seg * world.segment_frames:(seg + 1) * world.segment_frames].astype(float)
+            far = float(np.linalg.norm(p[:, None, :] - eyes[None, :, :], axis=2).min(axis=1).max())
+            if far > worst[0]:
+                worst = (far, seg)
+        assert worst[0] <= reach, f"kind {kind}, segment {worst[1]}: one drawn {worst[0]:.1f} m off (at most {reach:.1f})"
+
+
 def test_sprites_stand_on_the_ground(world, terrain):
     s = world.sprites
     base = s["y"].astype(float) - s["size"].astype(float) / 2

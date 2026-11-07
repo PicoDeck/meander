@@ -95,10 +95,13 @@ def _mean_density(thin, bounds, cam, samples=4):
     return thin.density(dist).mean(axis=1)
 
 
+# Flowers and tufts stop at 40 m (Task 14c; they went to 80 and 70): past it one shows under 3 px,
+# mostly behind the land, and each still cost its filing and its draw. Of the storyboard's stops
+# only s3's far bank lost anything, four pixels.
 THIN = {
     TREE: Thinning(0.03, 130.0, 1.5, 900.0),
-    FLOWER: Thinning(28.0, 3.0, 1.9, 80.0),
-    TUFT: Thinning(2.4, 5.0, 1.5, 70.0),
+    FLOWER: Thinning(28.0, 3.0, 1.9, 40.0),
+    TUFT: Thinning(2.4, 5.0, 1.5, 40.0),
 }
 CAPS = {TREE: 320, FLOWER: 1100, TUFT: 420}
 
