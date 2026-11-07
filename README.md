@@ -157,7 +157,10 @@ whole device log of that run, boot included, and `run.json`, the script's record
 of any run; `interrupted`, `dev` and `low_power` true if any run's was; `underruns` the most of
 any run (null if one could not be read); and what must match in every run (app version, firmware,
 clock, frames, sections, fingerprints) carried over. A run that did not complete gets a
-`note.txt`, is left out of the figures but listed in `failed_runs`; that, runs that disagree on
+`note.txt`, and what the data folder held after it is kept only as `stale-results.json` and
+`stale-frames.csv` (it may be an earlier run's), which `compare.py` never reads; a complete run
+whose `frames.csv` could not be pulled gets a `note.txt` too. A failed run is left out of the
+figures but listed in `failed_runs`; that, runs that disagree on
 what must match, or a clock other than the one asked for make `median.json` say `"trustworthy":
 false` with its `problems`, and the script exit non-zero.
 

@@ -1,12 +1,16 @@
-"""tools/compare.py and run_bench.py's median, on the host: no device.
+"""The run and compare tools on the host, with no device and no pyserial: compare.py's exits,
+run_bench.py's median, directory layout and runs (over a fake device), and devserial.Device
+over a scripted port.
 
 The fixture, tests/fixtures/results.json, is a real results.json from a full run on the device
 (firmware b6d6f68, 300 MHz). Each test derives what it needs from it. compare.py runs as the
 command it is, so its exit status is the one a script would see.
 """
+import base64
 import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -451,8 +455,10 @@ ORIGINAL_APP_JSON = (json.dumps({"id": "net.picodeck.meander", "requirements": [
 
 class FakeDevice:
     """devserial.Device's methods over a dict of files. The run "ends" as `ending` says:
-    "done" writes results.json and frames.csv at the clock app.json asks for; "timeout" returns
-    nothing; "ctrl-c" raises KeyboardInterrupt, as a person stopping the script mid-run. `fail`
+    "done" writes results.json and frames.csv at the clock app.json asks for; "done, no csv"
+    writes only results.json, "done, no results" only frames.csv; "write failed" writes nothing and logs MEANDER write failed;
+    "timeout" returns nothing; "ctrl-c" raises KeyboardInterrupt, as a person stopping the
+    script mid-run. Files already in `files` stay unless the ending writes over them. `fail`
     may hold "first reboot" (the device doesn't come back) and "first put" (a write that dies
     half-way, leaving half a file)."""
 
@@ -505,10 +511,16 @@ class FakeDevice:
             raise KeyboardInterrupt
         if self.ending == "timeout":
             return None
+        if self.ending == "write failed":
+            return "MEANDER write failed"
         res = base()
         res["firmware"]["clock_khz"] = json.loads(self.files[run_bench().APP_JSON])["system_clock_khz"]
-        self.files[f"{run_bench().DATA}/results.json"] = json.dumps(res).encode()
-        self.files[f"{run_bench().DATA}/frames.csv"] = b"frame,us\n0,1\n"
+        if self.ending != "done, no results":
+            self.files[f"{run_bench().DATA}/results.json"] = json.dumps(res).encode()
+        if self.ending == "done, no csv":
+            self.files.pop(f"{run_bench().DATA}/frames.csv", None)
+        else:
+            self.files[f"{run_bench().DATA}/frames.csv"] = b"frame,us\n0,1\n"
         return "MEANDER done"
 
     def get_file(self, path):
@@ -532,7 +544,7 @@ def run_bench_devserial():
 def fake_device(monkeypatch):
     """bench(*args, ending=..., files=...): run_bench.main over a FakeDevice; returns (exit status,
     the device's files, what was sent)."""
-    devserial = pytest.importorskip("devserial")
+    devserial = run_bench_devserial()
     made = []
 
     def bench(*args, ending="done", files=None, fail=()):
@@ -636,3 +648,244 @@ def test_bench_failed_override_write_is_put_back(tmp_path, fake_device):
     assert rc == 1
     assert files[run_bench().APP_JSON] == ORIGINAL_APP_JSON
     assert not any(s.startswith("launch ") for s in sent)
+
+
+STALE = base()
+STALE["firmware"]["build"] = "0ldb1d0"  # an earlier build's run, left in the data folder
+
+
+@pytest.mark.parametrize("ending", ["timeout", "write failed"])
+def test_failed_run_never_keeps_a_results_file(tmp_path, fake_device, ending):
+    """What the data folder holds after a run that did not end with MEANDER done may be an
+    earlier run's: it is kept only under names compare.py never reads."""
+    files = {run_bench().APP_JSON: ORIGINAL_APP_JSON,
+             f"{run_bench().DATA}/results.json": json.dumps(STALE).encode(),
+             f"{run_bench().DATA}/frames.csv": b"frame,us\n0,9\n"}
+    out = tmp_path / "bench"
+    rc, files, sent = fake_device("--runs", 1, "--out", out, ending=ending, files=files)
+    assert rc == 1
+    run = out / "run-1"
+    assert not (run / "results.json").exists() and not (run / "frames.csv").exists()
+    assert json.loads((run / "stale-results.json").read_text())["firmware"]["build"] == "0ldb1d0"
+    assert (run / "stale-frames.csv").is_file()
+    note = (run / "note.txt").read_text()
+    assert "stale-results.json" in note and "stale-frames.csv" in note
+    rc, out_text = compare(write(tmp_path / "a.json", base()), run)
+    assert rc == 2, out_text
+
+
+def test_done_without_results_json(tmp_path, fake_device):
+    out = tmp_path / "bench"
+    rc, files, sent = fake_device("--runs", 1, "--out", out, ending="done, no results")
+    assert rc == 1
+    run = out / "run-1"
+    assert json.loads((run / "run.json").read_text())["outcome"] == "done, but results.json could not be pulled"
+    assert (run / "frames.csv").is_file() and not (run / "stale-frames.csv").exists()
+    note = (run / "note.txt").read_text()
+    assert "Pulled: frames.csv." in note and "stale-" not in note
+
+
+def test_done_without_frames_csv_is_noted(tmp_path, fake_device, capsys):
+    out = tmp_path / "bench"
+    rc, files, sent = fake_device("--runs", 1, "--out", out, ending="done, no csv")
+    run = out / "run-1"
+    assert json.loads((run / "run.json").read_text())["outcome"] == "done"
+    assert (run / "results.json").is_file() and not (run / "frames.csv").exists()
+    assert "frames.csv" in (run / "note.txt").read_text()
+    printed = capsys.readouterr().out
+    assert any("run 1/1: done" in line and "frames.csv" in line for line in printed.splitlines()), printed
+    assert json.loads((out / "median.json").read_text())["median_of"] == 1
+
+
+@pytest.mark.parametrize("value", [0, -8.4, float("nan"), float("inf")], ids=["zero", "negative", "nan", "inf"])
+@pytest.mark.parametrize("where", ["flowers", "overall"])
+def test_broken_fps_figure_exit2(tmp_path, value, where):
+    d = base()
+    fig = d["overall"] if where == "overall" else section(d, where)
+    fig["low98_fps"] = value
+    b = write(tmp_path / "b.json", d)
+    rc, out = compare(write(tmp_path / "a.json", base()), b)
+    assert rc == 2, out
+    assert str(b) in out and where in out and "low98_fps" in out, out
+    assert "n/a" not in out
+
+
+def test_median_of_no_runs_reports_its_problems(tmp_path):
+    failed = {"outcome": "timeout", "clock_requested_khz": 300000, "underruns": None}
+    out = bench_dir(tmp_path, [(failed, None)])
+    run_bench().summarise(out)
+    rc, text = compare(write(tmp_path / "a.json", base()), out)
+    assert rc == 2, text
+    assert "no run completed" in text and "run-1 did not complete" in text
+    assert "not a Meander results file" not in text
+
+
+def test_imports_without_pyserial():
+    """Only opening a real port needs pyserial."""
+    code = ("import sys; sys.modules['serial'] = None; sys.path.insert(0, sys.argv[1]); "
+            "import devserial, run_bench; d = devserial.Device('/dev/none')\n"
+            "try:\n    d.open(timeout=0)\nexcept devserial.DeviceError as e:\n    print(e)")
+    out = subprocess.run([sys.executable, "-c", code, str(TOOLS)], capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    assert "pyserial" in out.stdout
+
+
+# --- devserial.Device over a scripted port ------------------------------------------------------
+
+class ScriptedPort:
+    """What Device uses of a pyserial port: read (at most in_waiting bytes, or 1 when it is 0,
+    b"" when there is nothing), in_waiting, write, flush, close. `chunks` are what the device
+    has sent, one per read; `reply(line)` returns the chunks a command line answers with."""
+
+    def __init__(self, chunks=(), reply=None):
+        self.chunks = list(chunks)
+        self.reply = reply
+        self.written = b""
+
+    @property
+    def in_waiting(self):
+        return len(self.chunks[0]) if self.chunks else 0
+
+    def read(self, n):
+        if not self.chunks:
+            time.sleep(0.005)  # the real port waits out its timeout
+            return b""
+        chunk = self.chunks.pop(0)
+        if len(chunk) > n:
+            self.chunks.insert(0, chunk[n:])
+            chunk = chunk[:n]
+        return chunk
+
+    def write(self, data):
+        self.written += data
+        while b"\n" in self.written and self.reply:
+            line, self.written = self.written.split(b"\n", 1)
+            self.chunks += self.reply(line.decode())
+        return len(data)
+
+    def flush(self):
+        pass
+
+    def close(self):
+        pass
+
+
+def device(chunks=(), reply=None):
+    devserial = run_bench_devserial()
+    seen = []
+    d = devserial.Device("/dev/scripted", sink=seen.append)
+    d.ser = ScriptedPort(chunks, reply)
+    return d, seen
+
+
+def test_line_split_across_reads():
+    d, seen = device([b"[DEV] Sta", b"tus: app=laun", b"cher app_uptime_ms=0\r\n", b"next\n"])
+    assert d.readline(time.monotonic() + 1) == "[DEV] Status: app=launcher app_uptime_ms=0"
+    assert d.readline(time.monotonic() + 1) == "next"
+    assert seen == ["[DEV] Status: app=launcher app_uptime_ms=0", "next"]
+
+
+def test_meander_done_split_across_reads():
+    d, _ = device([b"MEANDER end: 1800 frames\nMEAN", b"DER do", b"ne\r", b"\n"])
+    line = d.listen(lambda l: run_bench().END.search(l) is not None, 1.0)
+    assert line == "MEANDER done"
+
+
+def test_listen_times_out():
+    d, _ = device([b"boot line\n"])
+    t = time.monotonic()
+    assert d.listen(lambda l: "MEANDER done" in l, 0.3) is None
+    assert 0.3 <= time.monotonic() - t < 1.0
+
+
+def getb64_reply(data, size=None, fnv=None, corrupt=False):
+    """The device's answer to getb64: header, ~lines of 48 bytes, footer."""
+    devserial = run_bench_devserial()
+
+    def reply(line):
+        if not line.startswith("getb64 "):
+            return []
+        out = [f"[DEV] Command: {line}\n".encode(), f"[DEV] B64 size={len(data) if size is None else size}\n".encode()]
+        for off in range(0, len(data), 48):
+            out.append(b"~" + base64.b64encode(data[off:off + 48]) + b"\n")
+        if corrupt:
+            out[2] = b"~not*base64\n"
+        h = devserial.fnv1a(data) if fnv is None else fnv
+        out.append(f"[DEV] B64_END fnv1a={h:08x} path={line[7:]}\n".encode())
+        return out
+    return reply
+
+
+DATA = bytes(range(256)) * 3
+
+
+def test_get_file():
+    d, seen = device(reply=getb64_reply(DATA))
+    assert d.get_file("/data/x/frames.csv") == DATA
+    assert not any(s.startswith("~") for s in seen)  # the base64 lines aren't logged
+
+
+def test_get_file_no_such_file():
+    d, _ = device(reply=lambda line: [f"[DEV] Failed to open file: {line[7:]}\n".encode()])
+    assert d.get_file("/data/x/dev.json") is None
+
+
+@pytest.mark.parametrize("bad", [{"fnv": 0x12345678}, {"size": 999}, {"corrupt": True}],
+                         ids=["fnv", "size", "corrupt line"])
+def test_get_file_fails_its_check(bad):
+    d, _ = device(reply=getb64_reply(DATA, **bad))
+    with pytest.raises(run_bench_devserial().DeviceError, match="transfer"):
+        d.get_file("/data/x/frames.csv")
+    assert d.ser.chunks == [] and d.buf == b""  # every attempt read to its footer
+    sent = 0
+
+    def count(line):
+        nonlocal sent
+        sent += 1
+        return getb64_reply(DATA, **bad)(line)
+
+    d, _ = device(reply=count)
+    with pytest.raises(run_bench_devserial().DeviceError):
+        d.get_file("/data/x/frames.csv")
+    assert sent == 3  # retried
+
+
+def test_get_file_retries_a_damaged_transfer():
+    answers = [getb64_reply(DATA, fnv=1), getb64_reply(DATA)]
+    d, _ = device(reply=lambda line: answers.pop(0)(line))
+    assert d.get_file("/data/x/frames.csv") == DATA
+
+
+def putb64_device(fnv_ok=True, open_ok=True):
+    """A device answering putb64 as the firmware does; returns (device, the bytes it got)."""
+    devserial = run_bench_devserial()
+    got = {"data": b"", "expected": None}
+
+    def reply(line):
+        if line.startswith("putb64 "):
+            if not open_ok:
+                return [f"[DEV] Failed to open file for writing: {line.split()[1]}\n".encode()]
+            got["path"], got["expected"] = line.split()[1], int(line.split()[2])
+            return [b"[DEV] Ready B64 %d bytes for %s (chunk<=384 raw, newline-terminated, await ACK)\n"
+                    % (got["expected"], got["path"].encode())]
+        got["data"] += base64.b64decode(line)
+        if len(got["data"]) < got["expected"]:
+            return [b"[DEV] ACK %d\n" % len(got["data"])]
+        h = devserial.fnv1a(got["data"]) if fnv_ok else 0
+        return [b"[DEV] File received: %s (%d bytes) fnv1a=%08x\n" % (got["path"].encode(), len(got["data"]), h)]
+
+    d, _ = device(reply=reply)
+    return d, got
+
+
+def test_put_file():
+    d, got = putb64_device()
+    d.put_file("/apps/.dev/meander/app.json", DATA)  # 768 bytes: three lines, two ACKs
+    assert got["data"] == DATA and got["path"] == "/apps/.dev/meander/app.json"
+
+
+@pytest.mark.parametrize("bad", [{"fnv_ok": False}, {"open_ok": False}], ids=["fnv", "open"])
+def test_put_file_fails(bad):
+    d, _ = putb64_device(**bad)
+    with pytest.raises(run_bench_devserial().DeviceError):
+        d.put_file("/apps/.dev/meander/app.json", DATA)

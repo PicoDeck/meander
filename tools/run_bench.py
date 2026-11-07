@@ -22,10 +22,12 @@ for and the clock each run's results report are both recorded.
 
 DIR (default build/bench/<date-time>) gets:
   run-N/serial.log     every line the device sent during the run, its boot included
-  run-N/results.json   what the app wrote, as pulled
+  run-N/results.json   what the app wrote, as pulled: only for a run that logged MEANDER done
   run-N/frames.csv
+  run-N/stale-*        for any other run, what the data folder held (maybe an earlier run's):
+                       compare.py and the median never read it
   run-N/run.json       this script's record: outcome, clocks, underruns, times
-  run-N/note.txt       only for a run that did not complete: what happened
+  run-N/note.txt       for a run that did not complete, or a complete one missing frames.csv
   median.json          the median over the complete runs (median_results, summarise)
   app.json.orig        with --clock: the device's own app.json, as put back
 
@@ -39,6 +41,8 @@ import statistics
 import sys
 import time
 from pathlib import Path
+
+import devserial
 
 ROOT = Path(__file__).resolve().parent.parent
 APP = ".dev/meander"
@@ -293,7 +297,10 @@ def timed_run(dev, rec, timeout):
 
 
 def collect(dev, rdir, rec):
-    """audiostat, both files, then exit to the launcher."""
+    """audiostat, both files, then exit to the launcher. The files keep their names only for a
+    run that logged MEANDER done: after anything else, what the data folder holds may be an
+    earlier run's (the app writes them only at a complete run's end), so it is saved as
+    stale-<name>, which compare.py and summarise never read."""
     line = dev.command("audiostat", lambda l: "Audio: window_ms" in l, 5.0)
     rec["audiostat"] = line
     if line and UNDERRUNS.search(line):
@@ -302,12 +309,15 @@ def collect(dev, rdir, rec):
         rec["stream_underruns"], rec["mp3_underruns"] = stream, mp3
     if line and SYS_KHZ.search(line):
         rec["audiostat_sys_khz"] = int(SYS_KHZ.search(line).group(1))
+    done = rec["outcome"] == "done"
     for name in FILES:
         data = dev.get_file(f"{DATA}/{name}")
         rec["pulled"][name] = data is not None
         if data is not None:
-            (rdir / name).write_bytes(data)
-    if rec["pulled"]["results.json"]:
+            saved = name if done else f"stale-{name}"
+            (rdir / saved).write_bytes(data)
+            rec["saved"].append(saved)
+    if done and rec["pulled"]["results.json"]:
         try:
             rec["clock_reported_khz"] = json.loads((rdir / "results.json").read_text())["firmware"]["clock_khz"]
         except (ValueError, KeyError, TypeError) as e:
@@ -316,15 +326,30 @@ def collect(dev, rdir, rec):
     dev.wait_launcher()
 
 
+def missing_files(rec):
+    """A complete run's files that could not be pulled."""
+    return [k for k, v in rec["pulled"].items() if not v] if rec["outcome"] == "done" else []
+
+
 def write_record(rdir, rec):
     (rdir / "run.json").write_text(json.dumps(rec, indent=2) + "\n")
     if rec["outcome"] != "done":
-        pulled = [k for k, v in rec["pulled"].items() if v] or ["nothing"]
+        stale = [n for n in rec["saved"] if n.startswith("stale-")]
+        own = [n for n in rec["saved"] if not n.startswith("stale-")]
+        kept = (f"Pulled: {', '.join(own)}.\n" if own else "") + (
+            f"What the data folder held is saved as {', '.join(stale)}: it may be an earlier "
+            "run's, so compare.py never reads it.\n" if stale else "")
+        kept = kept or "Nothing was pulled.\n"
         (rdir / "note.txt").write_text(
             f"Run {rec['run']} did not complete: {rec['outcome']}.\n"
             f"{rec.get('detail') or ''}\n"
-            f"Pulled: {', '.join(pulled)}. The device's log for the run is serial.log.\n"
+            f"{kept}The device's log for the run is serial.log.\n"
             "It is left out of median.json's figures, which says so and is marked untrustworthy.\n")
+    elif missing_files(rec):
+        (rdir / "note.txt").write_text(
+            f"Run {rec['run']} completed, but {', '.join(missing_files(rec))} could not be pulled.\n"
+            f"{rec.get('detail') or ''}\n"
+            "Its results.json counts in median.json. The device's log for the run is serial.log.\n")
 
 
 def summary_line(rdir):
@@ -365,8 +390,6 @@ def main(argv=None):
     if args.runs < 1:
         p.error("--runs must be at least 1")
 
-    import devserial  # pyserial: only the device side needs it
-
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     out = Path(args.out) if args.out else ROOT / "build" / "bench" / stamp
     if out_dir_in_use(out):
@@ -396,7 +419,7 @@ def main(argv=None):
                    "outcome": None, "detail": None, "clock_override": args.clock is not None,
                    "clock_requested_khz": state["asked"], "clock_reported_khz": None,
                    "underruns": None,
-                   "pulled": {name: False for name in FILES}}
+                   "pulled": {name: False for name in FILES}, "saved": []}
             try:
                 say(f"{tag}: rebooting")
                 boot(dev, args.boot_wait)
@@ -427,7 +450,9 @@ def main(argv=None):
                 write_record(rdir, rec)
                 dev.sink = None
                 log.close()
+                missing = missing_files(rec)
                 say(f"{tag}: {rec['outcome']}" + (f" ({rec['detail']})" if rec["detail"] else "")
+                    + (f", but {', '.join(missing)} missing (note.txt)" if missing else "")
                     + f"; {summary_line(rdir)}")
     except Refused as e:
         say(f"refused: {e}")

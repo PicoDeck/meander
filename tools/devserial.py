@@ -8,7 +8,9 @@ line, and `File received ... fnv1a=<hex>`. Both transfers are checked against th
 FNV-1a. A native app's log lines have no prefix.
 
 The port is held alone: opened with TIOCEXCL, so no other program can open it meanwhile, and
-other_holders() names any program that had it open first.
+other_holders() names any program that had it open first. pyserial is imported only to open a
+real port (its SerialException is an OSError, which is what the rest catches), so the rest runs
+and is tested without it.
 """
 import base64
 import fcntl
@@ -17,8 +19,6 @@ import re
 import termios
 import time
 from pathlib import Path
-
-import serial
 
 B64_CHUNK = 512  # base64 characters a putb64 line: 384 bytes, within the device's write buffer
 
@@ -74,12 +74,16 @@ class Device:
     def open(self, timeout=10.0):
         """Opens the port, retrying while it is being set up (it reappears after a reboot before
         it can be opened)."""
+        try:
+            import serial
+        except ImportError:
+            raise DeviceError("pyserial is not installed: pip install -r tools/requirements.txt") from None
         deadline = time.monotonic() + timeout
         while True:
             try:
                 self.ser = serial.Serial(self.path, baudrate=115200, timeout=0.1)
                 break
-            except (serial.SerialException, OSError) as e:
+            except OSError as e:
                 if time.monotonic() > deadline:
                     raise DeviceError(f"cannot open {self.path}: {e}") from None
                 time.sleep(0.1)
@@ -94,7 +98,7 @@ class Device:
         if self.ser is not None:
             try:
                 self.ser.close()
-            except (serial.SerialException, OSError):
+            except OSError:
                 pass
         self.ser = None
 
@@ -114,7 +118,7 @@ class Device:
         try:
             self.ser.write(line.encode() + b"\n")
             self.ser.flush()
-        except (serial.SerialException, OSError) as e:
+        except OSError as e:
             raise DeviceError(f"write to {self.path} failed: {e}") from None
 
     def readline(self, deadline):
@@ -126,7 +130,7 @@ class Device:
                 raise DeviceError(f"{self.path} is not open")
             try:
                 chunk = self.ser.read(max(1, self.ser.in_waiting))
-            except (serial.SerialException, OSError) as e:
+            except OSError as e:
                 raise DeviceError(f"{self.path} went away: {e}") from None
             self.buf += chunk
         raw, self.buf = self.buf.split(b"\n", 1)

@@ -26,6 +26,7 @@ The default threshold is from same-build runs on the device: see DEFAULT_THRESHO
 """
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -59,15 +60,22 @@ def load(arg):
         data = json.loads(path.read_text())
     except (OSError, ValueError) as e:
         raise NotResults(f"{path}: {e}") from None
+    if isinstance(data, dict) and data.get("median_of") == 0:
+        why = "; ".join(data.get("problems") or []) or "no reason given"
+        raise NotResults(f"{path}: a median of no runs: {why}")
     try:
         for key in ("app_version", "frames", "interrupted", "overflow", "dev", "low_power", "music"):
             data[key]
         data["firmware"]["clock_khz"]
-        for fig in [data["overall"], *data["sections"]]:
-            for key, _ in FIGURES:
-                float(fig[key])
+        figures = [("overall", data["overall"]), *[(s["name"], s) for s in data["sections"]]]
         for s in data["sections"]:
-            s["name"], s["first_frame"], s["last_frame"], s["fingerprint"]
+            s["first_frame"], s["last_frame"], s["fingerprint"]
+        for name, fig in figures:
+            for key, _ in FIGURES:
+                value = float(fig[key])
+                # Zero, negative, NaN or infinite: no run gives that, so the file is broken.
+                if not (math.isfinite(value) and value > 0):
+                    raise NotResults(f"{path}: {name} {key} is {fig[key]}, not a frame rate")
     except (KeyError, TypeError, ValueError) as e:
         raise NotResults(f"{path}: not a Meander results file ({type(e).__name__}: {e})") from None
     return data, path
@@ -117,9 +125,9 @@ def not_comparable(a, b, ignore_clock):
 
 
 def change(fa, fb):
-    """B's change from A in percent; None when A has no figure to compare with."""
+    """B's change from A in percent (load has checked both are frame rates)."""
     fa, fb = float(fa), float(fb)
-    return None if fa <= 0 else (fb - fa) / fa * 100.0
+    return (fb - fa) / fa * 100.0
 
 
 def table(a, b):
@@ -148,7 +156,7 @@ def slowdowns(rows, threshold):
     out = []
     for name, *figs, _ in rows:
         for (key, label), (_, _, c) in zip(FIGURES, figs):
-            if c is not None and -c > threshold + 1e-9:
+            if -c > threshold + 1e-9:
                 out.append(f"{name} {label} fps {c:+.1f}%")
     return out
 
@@ -156,8 +164,7 @@ def slowdowns(rows, threshold):
 def print_table(rows):
     def cell(f):
         fa, fb, c = f
-        pct = "    n/a" if c is None else f"{c:+6.1f}%"
-        return f"{fa:6.2f} {fb:6.2f} {pct}"
+        return f"{fa:6.2f} {fb:6.2f} {c:+6.1f}%"
 
     print(f"{'':10} {'avg fps':^22}   {'98% low fps':^22}   fingerprint")
     print(f"{'':10} {'A':>6} {'B':>6} {'change':>7}   {'A':>6} {'B':>6} {'change':>7}")
