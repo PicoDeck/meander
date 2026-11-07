@@ -39,9 +39,11 @@ ZENITH = np.array([0.22, 0.40, 0.72])
 
 # Sprite kinds in image slot order (worldfile.py's PINE_SLOTS, FLOWER_SLOTS, TUFT_SLOTS), as
 # chunks.py numbers them (TREE, FLOWER, TUFT): the manifest's list, and the levels after the first:
-# "half", or a height in rows (the width the nearest to the image's shape, of 11 to 13 rows).
+# "half" (of the level before), or a height in rows (the width the nearest to the image's shape, of
+# 11 to 13 rows). Pines have a quarter too: most of a valley's trees stand far off, a few pixels
+# wide, and a smaller image there reads fewer of its lines (Task 14c).
 SPRITE_KINDS = (
-    ("pines", ("half",)),
+    ("pines", ("half", "half")),
     ("flowers", ("half", 12)),
     ("tufts", ("half",)),
 )

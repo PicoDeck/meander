@@ -59,10 +59,10 @@ def test_manifest_files_exist(manifest):
 
 def test_sprite_sizes(images):
     """Flowers at three levels, the finest at most 48 x 64, then half that, then about 8 x 12;
-    pines at two, at most 64 x 128; tufts at two. A sprite's levels keep its shape (the renderer
+    pines at three, at most 64 x 128, then half, then a quarter; tufts at two. A sprite's levels keep its shape (the renderer
     sizes a sprite by its image's aspect: the smallest within 5%, being whole pixels)."""
     assert len(images) == TUFT_SLOTS.stop
-    assert len(PINE_SLOTS) == PINE_VARIANTS * PINE_LEVELS and PINE_LEVELS == 2
+    assert len(PINE_SLOTS) == PINE_VARIANTS * PINE_LEVELS and PINE_LEVELS == 3
     assert len(FLOWER_SLOTS) == FLOWER_KINDS * FLOWER_LEVELS and FLOWER_KINDS >= 4 and FLOWER_LEVELS == 3
     assert len(TUFT_SLOTS) == TUFT_VARIANTS * TUFT_LEVELS
 
@@ -80,6 +80,7 @@ def test_sprite_sizes(images):
         h, w = lv[0].shape
         assert w <= TREE_MAX[0] and h <= TREE_MAX[1] and h >= 80, (variant, w, h)
         assert lv[1].shape == (h // 2, w // 2)
+        assert lv[2].shape == (h // 2 // 2, w // 2 // 2)
     for variant in range(TUFT_VARIANTS):
         lv = levels(TUFT_SLOTS, variant, TUFT_LEVELS)
         assert lv[1].shape == (lv[0].shape[0] // 2, lv[0].shape[1] // 2)
