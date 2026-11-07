@@ -24,13 +24,20 @@ which is why the file itself isn't committed. The art is placeholder for now, ge
 | `tools/world/build_world.py` | Bakes it all, writes the file, prints the budget table |
 | `tools/world/worldfile.py` | The file's format, and a reader for it |
 | `tools/world/preview.py` | Draws baked frames in software, to check the look away from the device |
+| `tools/hostcheck/check.c` | Runs the file through PicoDeck's real renderer on the host |
 
 ```
 pip install -r tools/requirements.txt
 make world
 make test
 python3 tools/world/preview.py data/world.bin --frames 0,720,1700 --out /tmp/frames
+make check-render PICODECK=<a PicoDeck firmware checkout>
 ```
+
+`make check-render` builds the firmware's `src/os/gfx3d.c` for the host into `build/hostcheck` (the
+checkout is only read) and draws all 1,800 frames with the calls the app makes. It fails on any
+record dropped for capacity or any hole in the land, and prints what each section draws. Add
+`-o DIR FRAME...` to the program to write frames as PPM files. Without `PICODECK` it is skipped.
 
 `preview.py` follows the C API's rules but it isn't the renderer: colour and timing count only on
 the device.
