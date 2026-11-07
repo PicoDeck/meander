@@ -3,7 +3,8 @@
 //
 // Launch: the checks (firmware, world.bin, memory), the loading screen, the timed frames,
 // then the results: written to the card and shown until a key. The system menu's Exit
-// leaves at once, during the load or the run, and an unfinished run writes nothing.
+// leaves at once, during the load or the run, and an unfinished run writes nothing. The last
+// run's files are deleted as the app starts, before anything that can stop it.
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -66,7 +67,6 @@ static void play(const PicoCalcAPI *api, pc3d_t g, const world_t *w, const dev_o
     screen_message(api, "Not enough memory", "for the frame times");
     return;
   }
-  results_delete(api, app_id);  // from here, a run that does not finish leaves no results
 
   run_t r = {.api = api, .g = g, .world = w, .times_us = times};
   const uint32_t dropped = run_warm_up(&r, first);
@@ -112,6 +112,10 @@ static void play(const PicoCalcAPI *api, pc3d_t g, const world_t *w, const dev_o
 
 void picodeck_main(const PicoCalcAPI *api, const char *app_dir, const char *app_id, const char *app_name) {
   (void)app_name;
+  // First of all, so that every launch that does not complete, at whatever step it stops,
+  // leaves no results: a script never takes the last run's files for this one's. (Before the
+  // clock starts, so load_ms leaves the card's deletes out.)
+  results_delete(api, app_id);
   const uint32_t launch_ms = api->sys->getTimeMs();
   if (!api_supported(api->version)) {
     char why[48];

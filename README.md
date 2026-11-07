@@ -87,13 +87,16 @@ they skip and say why.
 ### Results
 
 A complete run writes two files to `/data/net.picodeck.meander/`, after the last frame (nothing
-touches the card while it is timed), and deletes both before the first one:
+touches the card while it is timed). Every launch deletes both first, before anything that can
+stop it, so a launch that does not complete leaves none:
 
 - `results.json`: the design's format (section 7), plus `interrupted`, `music`, `overflow` (records
   the renderer dropped over the run), `dev` and `low_power` (the battery under 15%). A frame's time
   runs from its start to the next frame's, the present and `sys->poll()` included; `run_ms` is
   their sum. `stages_avg_ms` comes from the app's own timers, as `getStats` has no times:
-  `geometry` the camera and draw calls, `raster` `end`, `present` the flush and `poll` the poll.
+  `geometry` the camera and draw calls, `raster` `end`, `present` the time `flush` blocks and
+  `poll` the poll. On the device `present` reads about 0, and that is right: the transfer to the
+  panel (about 16 ms, 100 MHz SPI at 300 MHz) runs in the background.
   A section covers only the frames run in it, and its `fingerprint` is the CRC-32 of its first
   and last frame's back-buffer CRCs, taken before the present and off the clock. `battery_pct` is
   `null` when the battery has not been read yet.

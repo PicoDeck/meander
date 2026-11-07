@@ -27,6 +27,10 @@ void run_frame(run_t *r, int frame) {
   r->raster_us = (uint32_t)(now_us(r) - t1);
 }
 
+// This forces the renderer's scene block, not its vertex scratch. A textured mesh too large
+// for the lent SRAM goes in a kept PSRAM block that grows to the largest such mesh drawn so far,
+// so a later frame drawing a bigger one still allocates once, inside a timed frame; and if
+// that allocation fails, the mesh's triangles count as overflow.
 uint32_t run_warm_up(run_t *r, int frame) {
   run_frame(r, frame);
   pc3d_stats_t st;

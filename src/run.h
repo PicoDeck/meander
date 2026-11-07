@@ -32,7 +32,9 @@ typedef struct {
   // The current frame's stages, in microseconds (sys->getTimeUs).
   uint32_t geometry_us;  // the camera and every draw call: transform, cull, fog, file
   uint32_t raster_us;    // end: the sky, then the scene painted far to near
-  uint32_t present_us;   // display->flush
+  uint32_t present_us;   // the time display->flush blocks: about 0 on the device, where the
+                         // panel transfer (about 16 ms: 100 MHz SPI at 300 MHz) runs in the
+                         // background
   uint32_t poll_us;      // sys->poll, the system menu included when it opens there
 
   // The run's.

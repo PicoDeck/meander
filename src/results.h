@@ -53,7 +53,8 @@ typedef struct {
 // the sections with frames run. scratch holds count entries, for sorting copies of the times.
 void results_from_run(results_t *r, const run_t *run, int first, int count, uint32_t *scratch);
 
-// Deletes both files, so that a run that does not finish leaves none. Before the first frame.
+// Deletes both files, so that a launch that does not finish its run leaves none. The first
+// thing picodeck_main does.
 void results_delete(const PicoCalcAPI *api, const char *app_id);
 
 // Writes frames.csv, then results.json. False on any failure, having deleted both again, so

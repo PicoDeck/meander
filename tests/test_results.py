@@ -157,6 +157,24 @@ def test_old_results_deleted_on_abandon(card, start_sim):
     no_app_error(sd)
 
 
+def test_failed_launch_leaves_no_results(card, start_sim):
+    """A launch that stops before the run (here: no world.bin) still deletes the last run's
+    files, so a script never reads them as this launch's."""
+    sd = card(world=False)
+    _data(sd).mkdir()
+    (_data(sd) / "results.json").write_text('{"format": 1}')
+    (_data(sd) / "frames.csv").write_text("frame,us\n0,1\n")
+    sim = start_sim(sd)
+    sim.launch_app("meander")
+    sim.wait_for_log(r"MEANDER message: .*world\.bin", timeout=60)
+    assert not (_data(sd) / "results.json").exists(), "a failed launch left the last results.json"
+    assert not (_data(sd) / "frames.csv").exists(), "a failed launch left the last frames.csv"
+    sim.keypress("esc")
+    out = sim.wait_for_exit(timeout=30)
+    assert out["result"] == "returned", out
+    no_app_error(sd)
+
+
 def test_menu_marks_interrupted(card, start_sim):
     sd = card(dev={"frames_limit": 400})
     sim = start_sim(sd)
