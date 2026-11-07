@@ -103,7 +103,9 @@ THIN = {
     FLOWER: Thinning(28.0, 3.0, 1.9, 40.0),
     TUFT: Thinning(2.4, 5.0, 1.5, 40.0),
 }
-CAPS = {TREE: 320, FLOWER: 1100, TUFT: 420}
+# A kind over its cap gives way furthest first (Thinning.counts). Tufts are capped at 300 (Task 14c;
+# 420 before): grass on grass, the furthest of them hardly show, and each costs its filing and draw.
+CAPS = {TREE: 320, FLOWER: 1100, TUFT: 300}
 
 # Sprite levels. Each kind's images come at several resolutions (art.py), and a batch is drawn at
 # the finest level k whose image is at most LEVEL_MINIFY[kind][k] times as tall as a sprite of the

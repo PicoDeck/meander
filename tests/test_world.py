@@ -546,6 +546,10 @@ def test_rendered_frames_have_no_holes(world):
 def test_sprite_counts_within_the_storyboards(world):
     worst = np.array([sprite_counts(world, seg) for seg in range(len(world.segments))]).max(axis=0)
     assert worst[0] <= MAX_TREES and worst[1] <= MAX_TUFTS and worst[2] <= MAX_FLOWERS, worst
+    import chunks
+
+    caps = visibility.CAPS  # the builder's own, at most the storyboard's (tufts 300 since Task 14c)
+    assert worst[0] <= caps[chunks.TREE] and worst[1] <= caps[chunks.TUFT] and worst[2] <= caps[chunks.FLOWER], worst
     flowers_end = sprite_counts(world, len(world.segments) - 1)[2]
     assert flowers_end > 600, f"the ending has only {flowers_end} flowers"
 
