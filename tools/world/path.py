@@ -1,0 +1,103 @@
+"""The camera: one shot through the storyboard's stops, a pure function of the frame number.
+
+Each stop is a set of numbers along the river (how far along, how far to its side, how high, what
+it aims at), and those numbers are what is interpolated, so the shot follows the river's bends
+rather than cutting across them. Coordinates are the mockup's, z along the valley; the yaw and
+pitch returned are the C API's: positive yaw turns left, positive pitch looks up, and the world
+is drawn with z negated (build_world.py)."""
+import math
+
+import numpy as np
+from scipy.ndimage import gaussian_filter
+
+from terrain import CELL, river_x, sample
+
+FRAMES = 1800
+SEGMENT_FRAMES = 15
+FOV_Y = math.radians(64.0)
+FOCAL = 160.0 / math.tan(FOV_Y / 2)
+
+# name, first frame, last frame
+SECTIONS = (
+    ("overlook", 0, 239),
+    ("descent", 240, 509),
+    ("river", 510, 929),
+    ("pines", 930, 1199),
+    ("meadow", 1200, 1499),
+    ("flowers", 1500, 1799),
+)
+
+# frame, z, side offset, height, aim z, aim side offset, horizon row
+STOPS = (
+    (0, -60.0, 0.0, 46.0, 260.0, 0.0, 92.0),
+    (360, 70.0, -6.0, 10.0, 330.0, 0.0, 118.0),
+    (720, 205.0, -3.0, 3.2, 420.0, 0.0, 124.0),
+    (1065, 395.0, -62.0, 7.0, 600.0, -20.0, 122.0),
+    (1350, 455.0, -34.0, 3.0, 560.0, -30.0, 128.0),
+    (1700, 462.0, -36.0, 0.95, 560.0, -30.0, 140.0),
+    # Where the ending settles: a little further on, a little lower. The camera stops dead here.
+    (1799, 462.7, -36.1, 0.88, 560.0, -30.0, 140.5),
+)
+
+# The ground the camera's height is measured from is smoothed by this much (metres), so that it
+# glides over the rolling land instead of tracing every bump.
+GLIDE_SIGMA_M = 6.0
+
+
+def _tangents(t, v):
+    """Catmull-Rom's tangents for knots at uneven times, limited as Fritsch and Carlson do so that
+    nothing overshoots a stop: the stops crowd together at the end of the shot, where plain
+    Catmull-Rom would run past the last one and come back. Zero at a turning point. The first
+    knot takes its one-sided slope, and the last is zero: the shot starts moving, and ends still."""
+    h = np.diff(t)
+    secant = np.diff(v) / h
+    m = np.zeros_like(v)
+    m[0] = secant[0]
+    m[1:-1] = (v[2:] - v[:-2]) / (t[2:] - t[:-2])
+    m[-1] = 0.0
+    for i in range(len(secant)):
+        for j in (i, i + 1):
+            s = secant[i]
+            if s == 0.0 or m[j] * s < 0.0:
+                m[j] = 0.0
+            elif abs(m[j]) > 3.0 * abs(s):
+                m[j] = 3.0 * s
+    return m
+
+
+def _spline(t, v, frames):
+    """Cubic Hermite through (t, v) with _tangents, at the given frames."""
+    t = np.asarray(t, dtype=float)
+    v = np.asarray(v, dtype=float)
+    m = _tangents(t, v)
+    i = np.clip(np.searchsorted(t, frames, side="right") - 1, 0, len(t) - 2)
+    h = t[i + 1] - t[i]
+    u = (frames - t[i]) / h
+    u2, u3 = u * u, u * u * u
+    return ((2 * u3 - 3 * u2 + 1) * v[i] + (u3 - 2 * u2 + u) * h * m[i]
+            + (-2 * u3 + 3 * u2) * v[i + 1] + (u3 - u2) * h * m[i + 1])
+
+
+def build_path(terrain):
+    """Per frame, as float64 arrays: x, y, z, yaw and pitch, and the aim point's x and z."""
+    frames = np.arange(FRAMES, dtype=float)
+    stops = np.array(STOPS, dtype=float)
+    knots = stops[:, 0]
+
+    glide = gaussian_filter(terrain.ground_map, GLIDE_SIGMA_M / CELL)
+    # Height over the smoothed ground, chosen at each stop so that the stop is exactly as high
+    # over the real ground as the storyboard's.
+    stop_x = river_x(stops[:, 1]) + stops[:, 2]
+    stop_y = terrain.ground(stop_x, stops[:, 1]) + stops[:, 3]
+    over_glide = stop_y - sample(glide, stop_x, stops[:, 1])
+
+    z = _spline(knots, stops[:, 1], frames)
+    x = river_x(z) + _spline(knots, stops[:, 2], frames)
+    y = sample(glide, x, z) + _spline(knots, over_glide, frames)
+
+    aim_z = _spline(knots, stops[:, 4], frames)
+    aim_x = river_x(aim_z) + _spline(knots, stops[:, 5], frames)
+    # z is negated in the file, so the mockup's yaw (towards +x from +z) changes sign.
+    yaw = -np.arctan2(aim_x - x, aim_z - z)
+    pitch = np.arctan((_spline(knots, stops[:, 6], frames) - 160.0) / FOCAL)
+    return {"x": x, "y": y, "z": z, "yaw": yaw, "pitch": pitch, "aim_x": aim_x, "aim_z": aim_z}
