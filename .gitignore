@@ -1,4 +1,6 @@
 data/world.bin
+# The stand-in music for Task 14 (Nova Rail track01.qoa): not ours to commit. Task 16 decides.
+data/music.qoa
 __pycache__/
 .pytest_cache/
 .venv/

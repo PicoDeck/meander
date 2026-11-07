@@ -51,19 +51,25 @@ def staged(simulator):
 
 @pytest.fixture
 def card(tmp_path, staged):
-    """card(world=True, dev=None): a card holding only Meander, in a temp dir (never the
-    simulator's own card), with dev.json in the app's data folder when `dev` is given."""
+    """card(world=True, dev=None, files=None): a card holding only Meander, in a temp dir (never
+    the simulator's own card), with dev.json in the app's data folder when `dev` is given, and
+    `files` ({path on the card: local file}) copied on. The staged app's own music.qoa is left
+    off (make stage copies it only when data/music.qoa is there), so a test's music is only what
+    it puts on the card."""
 
-    def make(world=True, dev=None):
+    def make(world=True, dev=None, files=None):
         sd = tmp_path / "sd"
         for sub in ("apps", "data", "system/lib"):
             (sd / sub).mkdir(parents=True)
-        shutil.copytree(staged, sd / "apps" / "meander")
+        shutil.copytree(staged, sd / "apps" / "meander", ignore=shutil.ignore_patterns("music.qoa"))
         if not world:
             (sd / "apps" / "meander" / "world.bin").unlink()
         if dev is not None:
             (sd / "data" / APP_ID).mkdir()
             (sd / "data" / APP_ID / "dev.json").write_text(json.dumps(dev))
+        for dest, src in (files or {}).items():
+            (sd / dest).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, sd / dest)
         return sd
 
     return make

@@ -52,8 +52,24 @@ void screen_loading(const PicoCalcAPI *api, int pct) {
   d->flush();
 }
 
-void screen_wait_key(const PicoCalcAPI *api) {
+// The results screen's fade: the music's volume from 100 to 0 in FADE_STEPS even steps over
+// FADE_MS, then stopped.
+#define FADE_STEPS 10u
+#define FADE_MS 3000u
+
+// Polls until a key or Exit; meanwhile steps `music` (when not NULL) down to silence and stops it.
+static void wait_key_fading(const PicoCalcAPI *api, pcfileplayer_t music) {
+  const uint32_t t0 = api->sys->getTimeMs();
+  uint32_t step = 0;  // the next fade step: 0 is full volume, FADE_STEPS silence
   for (;;) {
+    if (music && step <= FADE_STEPS && api->sys->getTimeMs() - t0 >= step * FADE_MS / FADE_STEPS) {
+      api->soundplayer->filePlayerSetVolume(music, (uint8_t)(100u - 100u * step / FADE_STEPS));
+      if (step == FADE_STEPS) {
+        api->soundplayer->filePlayerStop(music);
+        api->sys->log("MEANDER music: faded out");
+      }
+      step++;
+    }
     api->sys->poll();
     if (api->sys->shouldExit()) return;
     // A key pressed now, or a char typed: the dev keypress gives some keys only as chars.
@@ -61,7 +77,9 @@ void screen_wait_key(const PicoCalcAPI *api) {
   }
 }
 
-void screen_results(const PicoCalcAPI *api, const results_t *r, bool saved) {
+void screen_wait_key(const PicoCalcAPI *api) { wait_key_fading(api, NULL); }
+
+void screen_results(const PicoCalcAPI *api, const results_t *r, bool saved, pcfileplayer_t music) {
   const picocalc_display_t *d = api->display;
   char a[STATS_NUM_LEN], b[STATS_NUM_LEN], line[64];
   begin_screen(api);
@@ -97,5 +115,5 @@ void screen_results(const PicoCalcAPI *api, const results_t *r, bool saved) {
   centred(api, 270, saved ? "Saved" : "Not saved: writing to the card failed", saved ? SAVED : WARN);
   centred(api, 296, "Press any key", TEXT_FAINT);
   d->flush();
-  screen_wait_key(api);
+  wait_key_fading(api, music);
 }

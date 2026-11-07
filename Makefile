@@ -71,13 +71,17 @@ $(ELF): $(SRCS) $(HDRS) sdk/native/stubs.c sdk/native/linker.ld Makefile
 	arm-none-eabi-size $@
 
 # The app as installed at /apps/meander/, ready for push_app. app.json gains the version from
-# src/results.h, and min_psram_kb: world.bin's size plus 1 MB, so it follows the art.
+# src/results.h, and min_psram_kb: world.bin's size plus 1 MB, so it follows the art. The music,
+# data/music.qoa, goes in when it is there; staged without it, the app runs silent and its
+# results say "music": false.
 stage: $(ELF) app.json data/world.bin
 	@test -n "$(APP_VERSION)" || { echo "stage: no MEANDER_APP_VERSION in src/results.h"; exit 1; }
 	rm -rf $(STAGE)
 	mkdir -p $(STAGE)
 	$(STRIP) -o $(STAGE)/main.elf $(ELF)
 	cp data/world.bin $(STAGE)/world.bin
+	if [ -f data/music.qoa ]; then cp data/music.qoa $(STAGE)/music.qoa; \
+	else echo "stage: no data/music.qoa, staged without music"; fi
 	$(PYTHON) -c 'import json, os, sys; a = json.load(open("app.json")); \
 		a["version"] = sys.argv[2]; \
 		a["min_psram_kb"] = (os.path.getsize("data/world.bin") + 1023) // 1024 + 1024; \

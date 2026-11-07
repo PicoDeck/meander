@@ -21,4 +21,7 @@ void screen_wait_key(const PicoCalcAPI *api);
 // The results: overall average, 98% low and high; a bar and figure for each section's average;
 // the firmware and clock; whether the run was a dev run or interrupted; then "Saved", or that
 // it was not. Waits as screen_wait_key does, without keeping the screen lit, so the OS dims it.
-void screen_results(const PicoCalcAPI *api, const results_t *r, bool saved);
+// Meanwhile `music`, when not NULL, fades from full volume to silence over 3 s and is stopped
+// (logged as "MEANDER music: faded out"); a key or Exit before then leaves it to the caller,
+// still playing, to stop and free.
+void screen_results(const PicoCalcAPI *api, const results_t *r, bool saved, pcfileplayer_t music);

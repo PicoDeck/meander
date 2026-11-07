@@ -1,16 +1,20 @@
 """Meander's results in PicoDeck's simulator: results.json and frames.csv after a complete run,
-what an early exit and the system menu do to them, the fingerprints, and a failed write.
+what an early exit and the system menu do to them, the fingerprints, a failed write, and the
+music's flag.
 
 A run here is 20 frames (dev.json's frames_limit), unless a test needs one long enough to act on
 mid-run. The figures are checked against frames.csv and the app's own arithmetic, never as
 times: the simulator proves the app's logic, never its timing.
+
+tests/fixtures/tone.qoa is 3 s of a 440 Hz tone, 22.05 kHz mono, made with Python's wave module
+(66,150 samples of int(8000 * sin(2 pi 440 i / 22050))) and `qoaconv tone.wav tone.qoa`.
 """
 import csv
 import json
 import re
 import time
 
-from conftest import APP_ID, STAGE, no_app_error
+from conftest import APP_ID, ROOT, STAGE, no_app_error
 
 # The design's section 7, and the brief's additions at the top level.
 TOP = {"format", "app_version", "firmware", "frames", "load_ms", "run_ms", "battery_pct", "overall",
@@ -19,6 +23,8 @@ FIRMWARE = {"api_version", "build", "clock_khz"}
 STAGES = {"geometry", "raster", "present"}
 SECTION = {"name", "first_frame", "last_frame", "avg_fps", "low98_fps", "high_fps", "tris_avg",
            "sprites_avg", "pixels_avg", "fingerprint"}
+
+TONE = ROOT / "tests" / "fixtures" / "tone.qoa"
 
 # The results screen's status line (src/screen.c): "Saved" in green, a failure in amber.
 STATUS_ROWS = range(264, 288)
@@ -231,4 +237,74 @@ def test_write_failure_shown(card, start_sim):
     assert _near(img, STATUS_ROWS, WARN) > 30, "the results screen does not say it was not saved"
     assert _near(img, STATUS_ROWS, SAVED) == 0
     _leave(sim)
+    no_app_error(sd)
+
+
+def test_missing_music_recorded(card, start_sim):
+    """dev.json's music names a file the card doesn't have: the run goes on without it, completes,
+    and says "music": false."""
+    sd = card(dev={"frames_limit": 20, "music": f"/data/{APP_ID}/none.qoa"})
+    sim = start_sim(sd)
+    log = _run(sim)
+    assert sum("MEANDER done" in line for line in log) == 1, log
+    assert any(re.search(r"MEANDER music: /data/[^ ]+/none\.qoa, not playing", line) for line in log), log
+    res, rows = _read(sd)
+    assert res["music"] is False
+    assert (res["frames"], res["interrupted"], res["dev"]) == (20, False, True)
+    assert len(rows) == 1 + 20
+    _leave(sim)
+    no_app_error(sd)
+
+
+def test_music_flag_true(card, start_sim):
+    """dev.json's music names a short QOA on the card: it plays from just before the first frame
+    and loops (3 s of tone, a longer run), so it is still playing after the last one and
+    results.json says "music": true. On the results screen it fades out over 3 s and stops."""
+    track = f"/data/{APP_ID}/tone.qoa"
+    sd = card(dev={"frames_limit": 20, "music": track}, files={track.lstrip("/"): TONE})
+    sim = start_sim(sd)
+    log = _run(sim)
+    assert any(f"MEANDER music: {track}, playing" in line for line in log), log
+    res, _ = _read(sd)
+    assert res["music"] is True
+    sim.wait_for_log(r"MEANDER music: faded out", timeout=20)
+    _leave(sim)
+    no_app_error(sd)
+
+
+def test_music_stopping_mid_run_is_not_music(card, start_sim, tmp_path):
+    """A track that stops during the run makes no music run: playing at the first frame, but not
+    after the last, so "music": false. Here its second frame is corrupt, where the player ends the
+    stream (a frame it can't decode mid-file finishes it), about a quarter of a second in."""
+    data = bytearray(TONE.read_bytes())
+    second = 8 + 8 + 16 + 256 * 8  # the file header, then a full mono frame: header, state, slices
+    assert (data[second], int.from_bytes(data[second + 1:second + 4], "big")) == (1, 22050), \
+        "not the second frame's header: one channel at 22.05 kHz"
+    data[second] = 2  # two channels: not this file's
+    broken = tmp_path / "broken.qoa"
+    broken.write_bytes(data)
+    track = f"/data/{APP_ID}/broken.qoa"
+    sd = card(dev={"frames_limit": 120, "music": track}, files={track.lstrip("/"): broken})
+    sim = start_sim(sd)
+    log = _run(sim)
+    assert any(f"MEANDER music: {track}, playing" in line for line in log), log
+    res, _ = _read(sd)
+    assert res["frames"] == 120
+    assert res["music"] is False
+    _leave(sim)
+    no_app_error(sd)
+
+
+def test_own_track_plays(card, start_sim):
+    """With no music in dev.json, the app plays its own track, music.qoa in its directory. A key
+    during the fade leaves at once: the music stops with the app, never having faded out."""
+    sd = card(dev={"frames_limit": 20}, files={"apps/meander/music.qoa": TONE})
+    sim = start_sim(sd)
+    log = _run(sim)
+    assert any(re.search(r"MEANDER music: /apps/meander/music\.qoa, playing", line) for line in log), log
+    res, _ = _read(sd)
+    assert res["music"] is True
+    _leave(sim)  # half a second into the 3 s fade
+    log = [e.get("text", "") for e in sim.get_log_lines()]
+    assert not any("MEANDER music: faded out" in line for line in log), log
     no_app_error(sd)
