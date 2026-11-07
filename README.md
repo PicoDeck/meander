@@ -31,6 +31,8 @@ rows, and the near water is blended over them (`tools/world/visibility.py` says 
 | `tools/world/worldfile.py` | The file's format, and a reader for it |
 | `tools/world/preview.py` | Draws baked frames in software, to check the look away from the device |
 | `tools/hostcheck/check.c` | Runs the file through PicoDeck's real renderer on the host |
+| `tools/run_bench.py`, `tools/devserial.py` | Runs the app on the device, unattended, and takes the median |
+| `tools/compare.py` | Compares two results: did a build get slower? |
 
 ```
 pip install -r tools/requirements.txt
@@ -130,3 +132,43 @@ The app logs `MEANDER loaded in N ms ...` (with the firmware, clock and PSRAM fi
 first frame and `MEANDER end: N frames ...` after the last, then `MEANDER hold: frame N, until a key`
 when it holds. On the device a native app's log line
 has no `[APP]` prefix.
+
+## Running it on the device and comparing builds
+
+```
+pip install -r tools/requirements.txt
+make stage    # then the PicoDeck MCP's push_app(build/stage/meander, hidden="dev")
+python3 tools/run_bench.py --device /dev/serial/by-id/<PicoDeck device> --runs 3 --out build/bench/a
+python3 tools/compare.py build/bench/a build/bench/b
+python3 -m pytest tests/test_compare.py    # both scripts' logic, no device
+```
+
+`tools/run_bench.py` runs the app staged at `/apps/.dev/meander` unattended. Each run reboots the
+device (a fresh heap), reads the boot log for 25 s, checks it is at the launcher, launches, and then
+only listens until `MEANDER done` or `MEANDER write failed` (or 8 minutes), because a dev command
+stalls a running app. Then one `audiostat` for the underruns, both files pulled, and `exit`. It
+must hold the serial port alone, and refuses to start while another program has it open (for the
+PicoDeck MCP, call `stop_log_capture` first and make no MCP device calls meanwhile). It also refuses a
+device with a `dev.json` in the app's data folder.
+
+The output directory has a `run-N/` per run (`results.json`, `frames.csv`, `serial.log` with the
+whole device log of that run, boot included, and `run.json`, the script's record), and
+`median.json`: results.json's shape with the median of every measured figure; `overflow` the most
+of any run; `interrupted`, `dev` and `low_power` true if any run's was; `underruns` the most of
+any run (null if one could not be read); and what must match in every run (app version, firmware,
+clock, frames, sections, fingerprints) carried over. A run that did not complete gets a
+`note.txt`, is left out of the figures but listed in `failed_runs`; that, runs that disagree on
+what must match, or a clock other than the one asked for make `median.json` say `"trustworthy":
+false` with its `problems`, and the script exit non-zero.
+
+`--clock KHZ` (test only) runs at another clock, to check that a slower run is flagged: it writes a
+copy of the device's `app.json` with that `system_clock_khz` for the runs and puts the original back
+afterwards, also when a run fails or the script is stopped.
+
+`tools/compare.py A B` takes two results files or directories (a bench's `median.json`, or one
+run's `results.json`) and prints the avg and 98% low fps of the whole run and each section, B's
+change from A, and each section's fingerprint. Exit 0: no slowdown. Exit 1: B slower than A by more
+than the threshold in either figure, overall or in any section, or a changed fingerprint (unless
+`--ignore-fingerprints`). Exit 2, which wins: not comparable or not to be trusted (a different app
+version, frame count or clock, music on one side only, either side interrupted, overflowing, a dev
+run, on low power, or an untrustworthy median). `--ignore-clock` allows the clock to differ.
