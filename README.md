@@ -122,13 +122,13 @@ at once, while loading or during the run, and a run that does not finish writes 
 
 | File | What it does |
 |---|---|
-| `src/main.c` | Startup checks, the loading screen's progress, the run and its results |
-| `src/dev.c` | Reads `dev.json` |
+| `src/main.c` | Startup checks, the loading screen's progress, the music (started just before the first frame, looping, and whether it played the whole run), the run and its results |
+| `src/dev.c` | Reads `dev.json`; the track's path (`dev.json`'s music or the app's own, never one cut short) |
 | `src/world.c` | Reads `world.bin` into the renderer and checks every index a frame follows |
 | `src/run.c` | One frame (the reflection's scene first, when it has one), and the timed frame loop: times, stage timers, the fingerprint's CRCs |
 | `src/stats.c` | Frame-time figures, CRC-32, and the one number format the screen and files use |
 | `src/results.c` | `results.json` and `frames.csv` |
-| `src/screen.c` | The message, loading and results screens |
+| `src/screen.c` | The message, loading and results screens, and the music's fade on the results screen: its volume from 100 to 0 in ten steps over 3 s, then stopped |
 | `sdk/native/` | PicoDeck's native SDK files, copied by `make sync-sdk` |
 
 ```
