@@ -53,9 +53,8 @@ def staged(simulator):
 def card(tmp_path, staged):
     """card(world=True, dev=None, files=None): a card holding only Meander, in a temp dir (never
     the simulator's own card), with dev.json in the app's data folder when `dev` is given, and
-    `files` ({path on the card: local file}) copied on. The staged app's own music.qoa is left
-    off (make stage copies it only when data/music.qoa is there), so a test's music is only what
-    it puts on the card."""
+    `files` ({path on the card: local file}) copied on. The staged app's own music.qoa (make stage
+    copies data/music.qoa in) is left off, so a test's music is only what it puts on the card."""
 
     def make(world=True, dev=None, files=None):
         sd = tmp_path / "sd"

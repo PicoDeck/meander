@@ -88,6 +88,22 @@ tools/.venv/bin/python tools/assets/tripo_gen.py model NAME --prompt "..."
 tools/.venv/bin/python tools/assets/mesh_bake.py      # after naming a model in the manifest
 ```
 
+### The music
+
+ACE-Step 1.5 XL Turbo on Comfy Cloud made three candidates from one prompt (calm orchestral, strings
+and soft woodwinds, 210 s), kept in `assets/src/` as delivered (`music-1.mp3` to `music-3.mp3`).
+`tools/assets/music.md` holds the prompt, the settings, the seeds, what each run used, and the
+objective checks that picked the default. `tools/assets/prep_music.sh` makes each into what the app
+plays, `assets/src/music-N.qoa`: mixed to mono, loudness-normalised to -16 LUFS (true peak at most
+-1.5 dBTP), resampled to 22.05 kHz and encoded as QOA (needs ffmpeg and `qoaconv`); it copies the
+default's to `data/music.qoa`, which is committed and which `make stage` puts beside `main.elf`. The
+same sources give the same files, byte for byte. To play another candidate:
+
+```
+tools/assets/prep_music.sh 2    # data/music.qoa from music-2 (DEFAULT in the script says which is the default)
+make stage                      # then push_app(build/stage/meander, hidden="dev") as below
+```
+
 ## The app
 
 A native C app (`net.picodeck.meander`), built like PicoDeck's other native apps: softfp on the
@@ -127,9 +143,8 @@ make sync-sdk   # copy the SDK from PICODECK; commit the result
 and `min_psram_kb`, `world.bin`'s size plus 1.25 MB, so it follows the art (on the device the app
 held the world plus 1,136 KB of the launcher's largest block at its first frame). It copies
 `data/music.qoa` in as `music.qoa` when that file is there, and stages without music otherwise (the
-runs then record `"music": false`). For now `data/music.qoa` is a stand-in, a copy of Nova Rail's
-`assets/music/track01.qoa` for its load on the device, and is not committed (`.gitignore`). Stage
-on a device with the PicoDeck MCP's `push_app(build/stage/meander, ...)`.
+runs then record `"music": false`). Stage on a device with the PicoDeck MCP's
+`push_app(build/stage/meander, ...)`.
 
 `make test-host` builds with `HOSTCC` (gcc by default, which has no sanitizer runtimes here); for
 the sanitizers, `make test-host HOSTCC=clang HOST_SAN=-fsanitize=address,undefined`. The simulator

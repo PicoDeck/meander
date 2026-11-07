@@ -74,8 +74,8 @@ $(ELF): $(SRCS) $(HDRS) sdk/native/stubs.c sdk/native/linker.ld Makefile
 # src/results.h, and min_psram_kb: world.bin's size plus 1.25 MB, so it follows the art. Measured on
 # the device with the generated art's 2,416 KB world: of a 5,891 KB largest block at launch, 2,339 KB
 # was left at the first frame, so the app took the world plus 1,136 KB (1 MB was short). The music,
-# data/music.qoa, goes in when it is there; staged without it, the app runs silent and its
-# results say "music": false.
+# data/music.qoa (committed; tools/assets/prep_music.sh makes it), goes in when it is there; staged
+# without it, the app runs silent and its results say "music": false.
 stage: $(ELF) app.json data/world.bin
 	@test -n "$(APP_VERSION)" || { echo "stage: no MEANDER_APP_VERSION in src/results.h"; exit 1; }
 	rm -rf $(STAGE)

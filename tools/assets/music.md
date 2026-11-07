@@ -1,0 +1,120 @@
+# The music
+
+Three candidates for the run's music, made on Comfy Cloud, kept in `assets/src/` as delivered
+(`music-1.mp3` to `music-3.mp3`), each made into what the app plays by `prep_music.sh`
+(`music-1.qoa` to `music-3.qoa`). The default, `music-3`, is copied to `data/music.qoa`; the choice
+is the owner's at Review 2 (below, "Switching"). The checks that picked the default are objective
+only: nobody has listened to these files.
+
+## How they were made (2026-11-07, 22:32-22:33 UTC)
+
+Comfy Cloud's template `audio_ace_step1_5_xl_turbo` (ACE-Step 1.5 XL Turbo, text to music), run three
+times with one prompt and three seeds. The brief named it or Sonilo (`api_sonilo_t2m`) to start with.
+Sonilo is a paid partner API node (Comfy Cloud's estimate: 143 credits for a 210 s track), and Comfy
+Cloud asks the owner himself to confirm such a spend before it runs; no such confirmation was given
+to this task, so all three are ACE-Step's, which runs on Comfy Cloud's GPUs with no paid API node.
+
+The prompt, ACE-Step's `tags` (node 94, TextEncodeAceStepAudio1.5):
+
+```
+calm orchestral instrumental, pastoral film score, warm legato strings, soft woodwinds, flute melody, clarinet, oboe, gentle French horn, light harp arpeggios, slow and unhurried, peaceful, serene, hopeful, dawn over a river valley, gentle gradual build, soft dynamics, smooth and flowing, strings and woodwinds only, ambient orchestral, clean soft ending on a sustained major chord
+```
+
+| Setting | Value |
+|---|---|
+| `lyrics` | `[Instrumental]` |
+| `bpm`, `timesignature`, `keyscale`, `language` | 72, 4, D major, en |
+| `duration` (node 94) and `seconds` (node 98, the latent) | 210 |
+| `generate_audio_codes`, `cfg_scale`, `temperature`, `top_p`, `top_k`, `min_p` | true, 2.0, 0.85, 0.9, 0, 0 (the template's) |
+| Sampler (node 3) | 8 steps, cfg 1.0, euler, simple, denoise 1.0; ModelSamplingAuraFlow shift 3.0 (the template's) |
+| Models | `acestep_v1.5_xl_turbo_bf16.safetensors`; `qwen_0.6b_ace15.safetensors` + `qwen_4b_ace15.safetensors`; `ace_1.5_vae.safetensors` |
+| Output (node 111) | SaveAudioAdvanced, MP3 V0, prefix `audio/meander_music_N` |
+| Seed (node 109, the sampler's and the text encoder's) | 1, 2, 3 for `music-1` to `music-3` |
+
+Each MP3 carries the workflow that made it: `ffprobe -v error -show_entries format_tags=prompt FILE`.
+
+| File | Job (prompt id) | GPU time | Delivered | sha256 |
+|---|---|---|---|---|
+| `music-1.mp3` | b135b1eb-0751-49eb-bfa0-7e150ff1f8c1 | 20.72 s | 210.000 s, 48 kHz stereo MP3, 6,607,545 B | 901bf145cd6b771c1bb99187e95e0f0839dc7cd80f3bfbd67ed484a9189cd0ac |
+| `music-2.mp3` | 0b49584d-8f7a-4212-951b-0729e5e175f8 | 16.72 s | 210.000 s, 48 kHz stereo MP3, 6,503,385 B | a663d660c5b545e2515dc87976ebcea725802849d6614f8584e599dc650c9fc5 |
+| `music-3.mp3` | 7927af4d-2d62-482b-833b-8b24804a7412 | 16.92 s | 210.000 s, 48 kHz stereo MP3, 6,552,537 B | f4b9d5d7773c4c03cfc8d13bf0578d3bbd932a8c6507c4327a21f0d6949afc15 |
+
+**Cost:** 0 API credits (no paid API node); 54.36 GPU-seconds on an RTX Pro 6000, from Comfy Cloud's
+billing feed, billed as its GPU time (not in its invoice-backed usage report yet when this was
+written: that ran to 22:00 UTC). Nothing was regenerated.
+
+**Length:** 210 s, longer than the timed run. The music starts just before the first frame, the run
+takes about 178 s on the device (`t16-music`), and the results screen's fade ends the music by about
+182 s, so a run never reaches the track's last half minute and never loops it (`stream_loops` 0).
+
+## The QOA files (`tools/assets/prep_music.sh`)
+
+Mono (the mean of the channels), measured by ffmpeg's loudnorm, gained to -16 LUFS with the true
+peak at most -1.5 dBTP, resampled to 22,050 Hz, encoded by `qoaconv`: 1,873,928 B each. loudnorm
+applies one gain to the whole track where the peaks allow it (linear) and rides the gain otherwise
+(dynamic):
+
+| | measured (mono) | normalised | true peak | mode |
+|---|---|---|---|---|
+| `music-1.qoa` | -20.00 LUFS | -16.07 LUFS | -5.02 -> -1.50 dBTP | dynamic |
+| `music-2.qoa` | -30.49 LUFS | -16.46 LUFS | -3.13 -> -1.50 dBTP | dynamic |
+| `music-3.qoa` | -23.25 LUFS | -15.97 LUFS | -10.72 -> -3.44 dBTP | linear |
+
+## The checks, and the default
+
+Each file decoded by ffmpeg to mono at 22,050 Hz (for a QOA, what the device plays). Silences: 50 ms
+windows under -50 dBFS for at least 0.5 s. Clipping: samples at full scale. Loudness and true peak:
+ffmpeg's `ebur128`. Low end: the energy under 60 and 120 Hz. Transients: onsets, a 10 ms window at
+least 9 dB over the median of the 300 ms before it (in 40-200 Hz for drums and timpani, 2-8 kHz for
+cymbals and clicks), sudden rises in each octave band, and the percussive share of the energy by
+median-filter harmonic-percussive separation (a drum-led track measured the same way: 27.1%).
+Stereo: the left-right correlation of the delivered MP3, since the device plays the mono mix. And
+a spectrogram of each QOA.
+
+| | `music-1` | `music-2` | `music-3` |
+|---|---|---|---|
+| Duration | 210.0 s | 210.0 s | 210.0 s |
+| Silences over 0.5 s | 197.9 s to the end (12 s) | none | 208.4 s to the end (1.7 s) |
+| Short dips (20 dB under the 2 s around) | none | none | 199.7 s, 0.4 s: a phrase break |
+| Samples at full scale | 0 | 0 | 0 |
+| Loudness, QOA (LRA) | -16.0 LUFS (7.9 LU) | -16.4 LUFS (6.9 LU) | -15.9 LUFS (4.3 LU) |
+| Loudness by 30 s, MP3 (dBFS RMS) | -22.8 -19.0 -18.8 -16.5 -14.5 -14.1 -18.3 | -32.6 -29.4 -28.6 -27.5 -26.8 -29.7 -22.6 | -22.3 -20.3 -18.6 -18.8 -18.9 -19.0 -20.6 |
+| The ending | fades from -19 dBFS at 194 s to -62 by 198.5 s; then silence | a sudden attack at 197.3 s (+22 dB in 0.2 s, low and high bands at once), then 9 s of decay | a last chord from 200 s, decaying from 206.5 s to -64 dBFS at 208.3 s |
+| Energy under 60 / 120 Hz | 0.01% / 0.03% | 0.01% / 2.3% | 0.01% / 0.9% |
+| Percussive share | 8.6% | 10.7% | 9.2% |
+| Onsets, 40-200 Hz | 40: pairs every 6.6 s, its chord changes | 20 | 8 |
+| Onsets, 2-8 kHz | 0 | 2, both the attack at 197.9 s | 0 |
+| Sudden rises by octave band, 40 Hz-10 kHz (50 ms, 15 dB over the 2 s before) | 32 | 12 | 7, three of them the last chord's onset at 200 s |
+| Left-right correlation (side to mid) | 0.19 (-1.6 dB) | 0.14 (-1.2 dB) | 0.47 (-4.4 dB) |
+| Spectrogram | block chords, changed every 6.6 s with hard edges | a held drone; a struck, bell-like note near 1.1 kHz at 82, 95, 108, 121 and 133 s, 30 dB over its band | held chords; from 108 s two chords alternate every 6.6 s with soft low swells |
+
+None clips, none has a long silence inside the run's 182 s, none has a sub-bass or drum-led low end,
+and all are well under the drum-led track's percussive share. **The default is `music-3`:**
+
+- The only one normalised with one gain, so its own build (-22.3 to -18.6 dBFS over the first
+  90 s) is kept as made; the other two needed loudnorm's dynamic mode, `music-2` 14 dB of it.
+- The fewest transients: 8 low onsets, no high ones, 7 sudden rises against 12 and 32. `music-2`
+  ends on a struck attack at 197.3 s, the kind of hit the prompt ruled out, and strikes a bell-like
+  note five times mid-track; `music-1`'s chord changes have hard edges every 6.6 s.
+- The device plays the mono mix, and `music-3` is the most correlated (0.47), so it loses the least
+  in the fold. `music-1` and `music-2` are wide (0.19, 0.14): their mono mixes measured 5.2 and
+  5.5 dB under their stereo loudness, against 4.4 dB for `music-3`.
+- Its ending is a chord that dies away by 208 s, so a run that grew longer (a slower world) would
+  still have music to its end; `music-1` is silent from 198 s.
+
+Against it: `music-3` is the most static of the three (an LRA of 3.1 LU as delivered), its build
+is mostly in the first minute and a half, and from 108 s it rocks between two chords. Whether that
+is calm or dull needs ears.
+
+## Switching
+
+All three QOAs are in `assets/src/`, so switching needs no paid call:
+
+```
+tools/assets/prep_music.sh 2     # data/music.qoa from music-2 (and every QOA remade, byte for byte)
+make stage                       # build/stage/meander/music.qoa
+```
+
+then the PicoDeck MCP's `push_app(build/stage/meander, hidden="dev")`. To change only the device's
+copy: `put_file(assets/src/music-2.qoa, /apps/.dev/meander/music.qoa)`. To make one the committed
+default, set `DEFAULT` in `prep_music.sh`, run it and commit `data/music.qoa`.
