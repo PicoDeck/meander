@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import art  # noqa: E402
 import chunks  # noqa: E402
 import path as camera_path  # noqa: E402
+import rocks as rocks_module  # noqa: E402
 import terrain as terrain_module  # noqa: E402
 import visibility  # noqa: E402
 import worldfile  # noqa: E402
@@ -80,7 +81,7 @@ def bake(quiet=False):
     meshes = chunks.TerrainMeshes(terrain)
     props = chunks.scatter_props(terrain, path)
     batches, batch_bounds, quarters = chunks.prop_batches(terrain, props)
-    rocks = chunks.place_rocks(terrain, path)
+    rocks = rocks_module.place_rocks(terrain, path)
     lists, skirts_need = visibility.bake_segments(meshes, batches, batch_bounds, quarters, rocks, path)
     say(f"visibility: {time.time() - t0:.1f} s")
 
@@ -101,7 +102,7 @@ def bake(quiet=False):
     for tag in sorted({("w", key) for seg in lists for key in seg.water}):
         add_mesh(tag, chunks.water_mesh(tag[1]))
     for tag in sorted({("r", i, lod) for seg in lists for i, lod in seg.rocks}):
-        add_mesh(tag, chunks.rock_mesh(terrain, rocks[tag[1]], tag[2]))
+        add_mesh(tag, rocks_module.rock_mesh(terrain, rocks[tag[1]], tag[2]))
 
     batch_ids, batch_table, sprite_arrays, first = {}, [], [], 0
     for k in sorted({k for seg in lists for k, _ in seg.sprites}):

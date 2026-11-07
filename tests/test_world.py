@@ -811,3 +811,68 @@ def test_no_rock_too_near_the_camera(world):
             if d < worst[0]:
                 worst = (float(d), seg)
     assert worst[0] >= ROCK_NEAREST, f"segment {worst[1]}: a rock {worst[0]:.2f} m from the eye"
+
+
+# ── Sprite levels keep the thinning ────────────────────────────────────────
+
+
+def test_quartered_levels_draw_the_cells_first_n(monkeypatch):
+    """What 14c's thinning relies on: a cell's draw is its batch's first n sprites, a prefix as n
+    grows. With levels chosen by quarter (visibility._split_levels, chunks.level_batch), the sprites a
+    segment draws for count n must be exactly the cell's first n, each at its quarter's level, for any
+    n and any way the quarters' levels fall."""
+    import chunks
+
+    rng = np.random.default_rng(5)
+    cell = chunks.PROP_CELL[chunks.FLOWER]
+    count = 240
+    x = chunks.X0 + rng.uniform(0, cell, count)  # cell 0: the map's corner
+    z = chunks.Z0 + rng.uniform(0, cell, count)
+    base = worldfile.image_slot(FLOWER_SLOTS, worldfile.FLOWER_LEVELS, rng.integers(0, worldfile.FLOWER_KINDS, count))
+    props = {chunks.FLOWER: chunks.Prop(x, z, rng.uniform(0.3, 0.5, count), base)}
+
+    class Flat:
+        def ground(self, px, pz):
+            return np.zeros_like(np.asarray(px, dtype=float))
+
+    batches, bounds, quarters = chunks.prop_batches(Flat(), props)
+    key = (chunks.FLOWER, 0)
+    assert list(batches) == [key] and len(batches[key]) == count
+    cell_sprites = batches[key]
+    quarter_boxes = [bounds[key + (q,)] for q in range(4)]
+
+    def ident(s):
+        return [(float(a), float(b)) for a, b in zip(s["x"], s["z"])]
+
+    order = ident(cell_sprites)
+    # Nearest distances per quarter, giving these levels (0 near .. 2 far) per quarter.
+    splits = [(0, 1, 2, 2), (0, 0, 1, 1), (2, 1, 0, 1), (1, 1, 1, 1), (2, 2, 2, 0)]
+    distance = {0: 0.5, 1: 6.0, 2: 40.0}
+    for split in splits:
+        assert [visibility.sprite_level(chunks.FLOWER, distance[lv]) for lv in split] == list(split)
+
+        def nearest(boxes, cam, split=split):
+            near = []
+            for b in boxes:
+                q = quarter_boxes.index(tuple(b)) if tuple(b) in quarter_boxes else 0
+                near.append(distance[split[q]])
+            return np.ones(len(boxes), dtype=bool), np.array(near)
+
+        monkeypatch.setattr(visibility, "_in_view_and_nearest", nearest)
+        drawn_before = []
+        for n in (1, 2, 7, 33, 100, 177, 239, count):
+            entries = visibility._split_levels([(key, n)], bounds, quarters, None)
+            drawn, slots = [], []
+            for k, c in entries:
+                s = chunks.level_batch(batches, quarters, k)[:c]
+                drawn += ident(s)
+                # The sprites' z is the API's, negated (worldfile.py); the quarters are the map's.
+                q = (s["x"] >= chunks.X0 + cell / 2).astype(int) + 2 * (-s["z"] >= chunks.Z0 + cell / 2).astype(int)
+                assert (s["slot"] - cell_sprites["slot"][[order.index(p) for p in ident(s)]] == np.array(split)[q]).all(), \
+                    (split, n, k)
+            assert sorted(drawn) == sorted(order[:n]), (split, n)
+            assert len(drawn) == n == len(set(drawn))
+            assert set(drawn_before) <= set(drawn), (split, n)
+            drawn_before = drawn
+        if len(set(split)) == 1:
+            assert [k[2] for k, _ in entries] == [-1], "one level for the whole cell: one entry"

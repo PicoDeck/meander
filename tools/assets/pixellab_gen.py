@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """PixelLab's API (v2) for Meander's sprites and tiles. Every paid call reads the balance before
-and after, saves what came back under assets/src/pixellab/, and logs the call: a JSON line in
-assets/src/pixellab/log.jsonl and an entry in assets/prompts.md (prompt, settings, files, cost).
-The world build never calls this: it reads the saved PNGs.
+and after, saves what came back under assets/src/pixellab/, and logs the call whatever came of it (a failure
+after the charge too): a JSON line in assets/src/pixellab/log.jsonl and an entry in
+assets/prompts.md (prompt, settings, files, cost). The world build never calls this: it reads the
+saved PNGs.
 
     pixellab_gen.py balance
     pixellab_gen.py pixen NAME --desc TEXT --size WxH [--view side] [--outline lineless]
@@ -78,12 +79,13 @@ def _b64_png(path):
 
 
 def _save(name, blobs):
-    """PNG bytes as NAME.png, or NAME_00.png ... when there are several. Checked as PNGs first:
-    only images go in assets/src."""
+    """PNG bytes as NAME.png, or NAME_00.png ... when there are several. All checked as PNGs before
+    any is written: only images go in assets/src, and a bad one leaves none."""
     OUT.mkdir(parents=True, exist_ok=True)
+    for raw in blobs:
+        Image.open(io.BytesIO(raw)).verify()
     paths = []
     for i, raw in enumerate(blobs):
-        Image.open(io.BytesIO(raw)).verify()
         p = OUT / (f"{name}.png" if len(blobs) == 1 else f"{name}_{i:02d}.png")
         p.write_bytes(raw)
         paths.append(p)
@@ -128,21 +130,36 @@ def _wait_job(job_id):
         time.sleep(POLL_S)
 
 
-def _log(kind, name, body, paths, usage, before, after, note=""):
+def _log(kind, name, body, paths, usage, before, after, job=None, failure=None):
+    """One attempt, whatever came of it: what was asked, what was saved, and the cost as PixelLab
+    reports it, else as the balance moved, else unknown (the balance could not be read)."""
     entry = {
         "time": datetime.datetime.now().isoformat(timespec="seconds"),
         "endpoint": kind, "name": name,
         "request": _strip({k: v for k, v in body.items() if k not in ("style_image", "reference_image", "init_image")}),
         "files": [str(p.relative_to(ROOT)) for p in paths],
-        "usage": usage, "generations_before": before["generations"], "generations_after": after["generations"],
-        "usd_before": before["usd"], "usd_after": after["usd"],
+        "usage": usage, "generations_before": before["generations"],
+        "generations_after": after["generations"] if after else None,
+        "usd_before": before["usd"], "usd_after": after["usd"] if after else None,
     }
+    if job:
+        entry["job"] = job
+    if failure:
+        entry["failure"] = failure
+    OUT.mkdir(parents=True, exist_ok=True)
     with LOG.open("a") as f:
         f.write(json.dumps(entry) + "\n")
     # The reported usage is the call's own; the balance can also move with another call's charge.
     spent = (usage or {}).get("generations")
-    if spent is None:
-        spent = before["generations"] - after["generations"]
+    if spent is not None:
+        cost = f"{spent:.2f} generations, as reported (`{json.dumps(usage)}`)"
+    elif after:
+        cost = f"{before['generations'] - after['generations']:.2f} generations by the balance (no usage reported)"
+    else:
+        cost = "charged or not, unknown: no usage reported and the balance could not be read after"
+    if after:
+        cost += (f"; balance {before['generations']:.2f} -> {after['generations']:.2f} generations, "
+                 f"USD {before['usd']:.2f} -> {after['usd']:.2f}")
     PROMPTS.parent.mkdir(parents=True, exist_ok=True)
     new = not PROMPTS.exists()
     with PROMPTS.open("a") as f:
@@ -153,39 +170,49 @@ def _log(kind, name, body, paths, usage, before, after, note=""):
         f.write(f"\n## PixelLab {kind}: {name} ({entry['time']})\n\n")
         f.write(f"- Prompt: \"{body.get('description', '')}\"\n")
         f.write(f"- Settings: `{json.dumps(settings)}`\n")
-        f.write(f"- Files: {', '.join('`' + p + '`' for p in entry['files'])}\n")
-        f.write(f"- Cost: {spent:.2f} generations, as reported (`{json.dumps(usage)}`); balance "
-                f"{before['generations']:.2f} -> {after['generations']:.2f} generations, USD {before['usd']:.2f} -> "
-                f"{after['usd']:.2f}\n")
-        if note:
-            f.write(f"- {note}\n")
-    print(f"{name}: {len(paths)} image(s), {spent:.2f} generations, {after['generations']:.2f} left")
+        f.write(f"- Files: {', '.join('`' + p + '`' for p in entry['files']) or 'none'}\n")
+        f.write(f"- Cost: {cost}\n")
+        if failure:
+            f.write(f"- Failed{f', job {job}' if job else ''}: {failure}\n")
+    print(f"{name}: {len(paths)} image(s); {cost}")
     for p in paths:
         print("  ", p.relative_to(ROOT))
 
 
+ENDPOINTS = {"pixen": "/create-image-pixen", "pixflux": "/create-image-pixflux", "resize": "/resize",
+             "pro": "/generate-image-v2"}
+
+
 def run(kind, name, body):
-    before = balance()
-    if kind == "pixen":
-        r = _call("POST", "/create-image-pixen", body)
-        blobs, usage = _images_in(r.get("image")), r.get("usage")
-    elif kind == "pixflux":
-        r = _call("POST", "/create-image-pixflux", body)
-        blobs, usage = _images_in(r.get("image")), r.get("usage")
-    elif kind == "resize":
-        r = _call("POST", "/resize", body)
-        blobs, usage = _images_in(r.get("image")), r.get("usage")
-    elif kind == "pro":
-        r = _call("POST", "/generate-image-v2", body)
-        j = _wait_job(r["background_job_id"])
-        blobs, usage = _images_in(j.get("last_response")), j.get("usage") or r.get("usage")
-    else:
+    """One paid call. Once the balance is read, the attempt is logged whatever happens (a failure
+    after the charge included: a job that fails, a bad image), before the error, if any, goes on."""
+    if kind not in ENDPOINTS:
         raise SystemExit(f"unknown kind {kind}")
-    if not blobs:
-        raise SystemExit(f"{kind} {name}: no image in the response: {json.dumps(_strip(r))[:800]}")
-    paths = _save(name, blobs)
-    time.sleep(2)  # let the balance settle before reading what the call cost
-    _log(kind, name, body, paths, usage, before, balance())
+    before = balance()
+    paths, usage, job, failure = [], None, None, None
+    try:
+        r = _call("POST", ENDPOINTS[kind], body)
+        usage = r.get("usage")
+        if kind == "pro":
+            job = r["background_job_id"]
+            j = _wait_job(job)
+            usage = j.get("usage") or usage
+            blobs = _images_in(j.get("last_response"))
+        else:
+            blobs = _images_in(r.get("image"))
+        if not blobs:
+            raise SystemExit(f"{kind} {name}: no image in the response: {json.dumps(_strip(r))[:800]}")
+        paths = _save(name, blobs)
+    except BaseException as e:
+        failure = f"{type(e).__name__}: {e}"[:400]
+        raise
+    finally:
+        time.sleep(2)  # let the balance settle before reading what the call cost
+        try:
+            after = balance()
+        except BaseException:
+            after = None
+        _log(kind, name, body, paths, usage, before, after, job, failure)
     return paths
 
 

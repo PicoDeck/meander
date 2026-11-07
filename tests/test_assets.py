@@ -1,6 +1,6 @@
 """The generated art, as the world build reads it: tools/assets/manifest.json names every source
 file (PixelLab PNGs, Tripo3D models) with its sha256, and the baked rocks mesh_bake.py made from
-the models. art.py turns the PNGs into sprites and tile modulators; chunks.py places the rocks."""
+the models. art.py turns the PNGs into sprites and tile modulators; rocks.py places the rocks."""
 import hashlib
 import json
 import pathlib
@@ -60,8 +60,7 @@ def test_manifest_files_exist(manifest):
 def test_sprite_sizes(images):
     """Flowers at three levels, the finest at most 48 x 64, then half that, then about 8 x 12;
     pines at two, at most 64 x 128; tufts at two. A sprite's levels keep its shape (the renderer
-    sizes a sprite by its image's aspect: the smallest within 5%, being whole pixels), and no opaque
-    pixel is the key colour."""
+    sizes a sprite by its image's aspect: the smallest within 5%, being whole pixels)."""
     assert len(images) == TUFT_SLOTS.stop
     assert len(PINE_SLOTS) == PINE_VARIANTS * PINE_LEVELS and PINE_LEVELS == 2
     assert len(FLOWER_SLOTS) == FLOWER_KINDS * FLOWER_LEVELS and FLOWER_KINDS >= 4 and FLOWER_LEVELS == 3
@@ -92,10 +91,39 @@ def test_sprite_sizes(images):
             for k, im in enumerate(lv):
                 assert im.shape[1] / im.shape[0] == pytest.approx(aspect, rel=0.05 if k == 2 else 1e-9)
                 assert im.shape[0] < lv[0].shape[0] or im is lv[0]
-    for i, im in enumerate(images):
-        opaque = im != art.KEY
-        assert opaque.any() and not opaque.all(), f"image {i}: nothing keyed, or nothing opaque"
-        assert (im[opaque] != art.KEY).all()
+
+
+def test_key_colour_only_where_nothing_is_drawn(images):
+    """From the source: each manifest sprite as art.py makes it before keying (cut, tinted, at each
+    level), its pixels with alpha over art's threshold (half) drawn. Where drawn, the keyed image holds
+    the pixel's RGB565, never the key (one that rounds to it is moved off it); everywhere else, the key."""
+    sources = art._sprite_levels()[0]
+    assert len(sources) == len(images)
+    for i, (rgba, im) in enumerate(zip(sources, images)):
+        drawn = rgba[..., 3] > 0.5
+        assert drawn.any() and not drawn.all(), f"image {i}: nothing keyed, or nothing drawn"
+        assert (im[~drawn] == art.KEY).all(), f"image {i}: a pixel not drawn is not the key"
+        assert (im[drawn] != art.KEY).all(), f"image {i}: a drawn pixel is the key"
+        colour = art.rgb565(rgba[..., :3])[drawn]
+        same = colour != art.KEY
+        assert (im[drawn][same] == colour[same]).all(), f"image {i}: a drawn pixel's colour changed"
+
+
+def test_keying_moves_a_drawn_key_colour_off_the_key():
+    """A drawn pixel whose colour rounds to the key (pure magenta, and a near one) must not vanish."""
+    rgba = np.zeros((2, 3, 4))
+    rgba[0, 0] = (1.0, 0.0, 1.0, 1.0)  # exactly the key
+    rgba[0, 1] = (0.99, 0.004, 0.985, 1.0)  # rounds to it
+    rgba[0, 2] = (1.0, 0.0, 1.0, 0.4)  # the key's colour, not drawn
+    rgba[1, 0] = (0.2, 0.6, 0.1, 1.0)
+    rgba[1, 1] = (0.2, 0.6, 0.1, 0.5)  # at the threshold: not drawn
+    rgba[1, 2] = (0.2, 0.6, 0.1, 0.51)
+    assert art.rgb565(rgba[0, :2, :3]).tolist() == [art.KEY, art.KEY]
+    out = art._keyed(rgba)
+    assert out[0, 0] != art.KEY and out[0, 1] != art.KEY
+    assert out[0, 2] == art.KEY and out[1, 1] == art.KEY
+    green = int(art.rgb565(np.array([0.2, 0.6, 0.1])))
+    assert out[1, 0] == green and out[1, 2] == green
 
 
 def test_tile_modulators():

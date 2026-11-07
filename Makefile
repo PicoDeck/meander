@@ -50,7 +50,7 @@ data/world.bin:
 	$(PYTHON) tools/world/build_world.py
 
 test:
-	$(PYTHON) -m pytest tests/test_world.py tests/test_assets.py
+	$(PYTHON) -m pytest tests/test_world.py tests/test_assets.py tests/test_asset_tools.py
 
 # The app's pure parts and loaders on the host: stats and formatting, dev.json's parser, and
 # world_load over a fake API (with data/world.bin as well, when it is there).

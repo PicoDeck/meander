@@ -25,7 +25,8 @@ rows, and the near water is blended over them (`tools/world/visibility.py` says 
 |---|---|
 | `tools/world/terrain.py` | The land: height, material, light, shadow |
 | `tools/world/art.py` | Tile modulators and sprite levels from the generated PNGs, the sky panorama |
-| `tools/world/chunks.py` | Terrain, skirt and water meshes; where the props and rocks stand; the rocks' meshes |
+| `tools/world/chunks.py` | Terrain, skirt and water meshes; where the props stand |
+| `tools/world/rocks.py` | Where the rocks stand, and their meshes |
 | `tools/world/path.py` | The camera, a function of the frame number |
 | `tools/world/visibility.py` | What each segment lists, how thin its sprites are, and what it reflects |
 | `tools/world/build_world.py` | Bakes it all, writes the file, prints the budget table |
@@ -71,7 +72,7 @@ with its sha256, so a changed source fails `tests/test_assets.py`.
   its contrast set by the manifest, and divided by its mean: a modulator, as before.
 - **Rocks** (`tools/assets/mesh_bake.py`, with `trimesh`): each model is reduced to three levels of
   detail, the first at most 300 triangles, its texture's colour baked into the vertices, written to
-  `assets/rocks/NAME.npz`. `chunks.py` places 60 along the river (52 rocks, 8 boulders), cuts each at
+  `assets/rocks/NAME.npz`. `rocks.py` places 60 along the river (52 rocks, 8 boulders), cuts each at
   the water and the ground under it, lights it as the land is lit, maps the rock tile on it, and
   makes a mesh per rock and level (kind 3 in the file). A segment lists a rock in view over land
   fine enough to have a shoreline, at level 0 nearer than 12 m and 1 nearer than 30 m.
