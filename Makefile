@@ -1,21 +1,79 @@
-# Meander: the world build. The app's own build arrives with it.
+# Meander: the world build and the native app that plays it.
 PYTHON ?= python3
 HOSTCC ?= cc
-# A PicoDeck firmware worktree, for check-render. Only read: the build goes in build/hostcheck.
-PICODECK ?=
+# A PicoDeck firmware checkout: its SDK (sync-sdk), renderer (check-render) and simulator
+# (test-sim). Only ever read.
+PICODECK ?= /home/keith/Projects/PicoDeck/picodeck/.worktrees/gfx3d-tex
 
-.PHONY: world test check-render
+# The app, built as PicoDeck's native apps are: softfp on the single-precision FPU (never
+# -mfloat-abi=hard), and no FMA contraction, as gfx3d.c is built, so frames stay identical.
+CC      = arm-none-eabi-gcc
+STRIP   = arm-none-eabi-strip
+CFLAGS  = -mcpu=cortex-m33 -mthumb -std=gnu11 \
+          -mfloat-abi=softfp -mfpu=fpv5-sp-d16 -ffp-contract=off \
+          -fpie -fno-plt -ffunction-sections -fdata-sections \
+          -O2 -g -Wall -Wextra \
+          -Isrc -Isdk/native
+# malloc is only there for newlib's snprintf: everything else is psram->qmiAlloc.
+CFLAGS_STUBS = -DPICODECK_C_HEAP_SIZE=16384
+LDFLAGS = -T sdk/native/linker.ld \
+          -Wl,--entry=picodeck_main \
+          -Wl,-pie \
+          -Wl,--gc-sections \
+          -Wl,--no-warn-rwx-segments \
+          -nostartfiles -nodefaultlibs -lc -lm -lgcc
+
+SRCS    = src/main.c src/world.c src/run.c src/screen.c
+HDRS    = $(wildcard src/*.h) sdk/native/os.h sdk/native/app_abi.h sdk/native/terminal.h
+ELF     = build/main.elf
+STAGE   = build/stage/meander
+# What the app's build takes from the SDK.
+SDK_FILES = os.h app_abi.h terminal.h linker.ld stubs.c
+
+.PHONY: all world test test-sim check-render stage sync-sdk clean
+
+all: $(ELF)
 
 world:
+	$(PYTHON) tools/world/build_world.py
+
+# Built only when missing: `make world` rebuilds it.
+data/world.bin:
 	$(PYTHON) tools/world/build_world.py
 
 test:
 	$(PYTHON) -m pytest tests/test_world.py
 
+# The app in PicoDeck's simulator: tests/test_smoke.py stages it itself.
+test-sim:
+	PICODECK=$(PICODECK) $(PYTHON) -m pytest tests/test_smoke.py
+
+$(ELF): $(SRCS) $(HDRS) sdk/native/stubs.c sdk/native/linker.ld Makefile
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SRCS) $(CFLAGS_STUBS) sdk/native/stubs.c $(LDFLAGS) -o $@
+	arm-none-eabi-size $@
+
+# The app as installed at /apps/meander/, ready for push_app. min_psram_kb is world.bin's
+# size plus 1 MB, so it follows the art.
+stage: $(ELF) app.json data/world.bin
+	rm -rf $(STAGE)
+	mkdir -p $(STAGE)
+	$(STRIP) -o $(STAGE)/main.elf $(ELF)
+	cp data/world.bin $(STAGE)/world.bin
+	$(PYTHON) -c 'import json, os, sys; a = json.load(open("app.json")); \
+		a["min_psram_kb"] = (os.path.getsize("data/world.bin") + 1023) // 1024 + 1024; \
+		json.dump(a, open(sys.argv[1], "w"), indent=4)' $(STAGE)/app.json
+
+# Copies the SDK files the build uses from $(PICODECK)/sdk/native. Commit the result.
+sync-sdk:
+	@test -d $(PICODECK)/sdk/native || { echo "sync-sdk: no $(PICODECK)/sdk/native"; exit 1; }
+	mkdir -p sdk/native
+	cp $(addprefix $(PICODECK)/sdk/native/,$(SDK_FILES)) sdk/native/
+
 # data/world.bin through the firmware's real renderer on the host: fails on a hole or an overflow.
 check-render:
-ifeq ($(PICODECK),)
-	@echo "check-render: skipped, set PICODECK=<firmware worktree>"
+ifeq ($(wildcard $(PICODECK)/src/os/gfx3d.c),)
+	@echo "check-render: skipped, no PicoDeck checkout at '$(PICODECK)' (set PICODECK)"
 else
 	@test -f data/world.bin || { echo "check-render: no data/world.bin, run make world"; exit 1; }
 	@mkdir -p build/hostcheck
@@ -24,3 +82,6 @@ else
 		tools/hostcheck/check.c $(PICODECK)/src/os/gfx3d.c -lm -o build/hostcheck/check
 	build/hostcheck/check data/world.bin
 endif
+
+clean:
+	rm -rf build/main.elf build/stage

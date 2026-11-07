@@ -1,0 +1,419 @@
+// world.bin into the renderer: tools/world/worldfile.py has the format and the call order,
+// tools/hostcheck/check.c the same load on the host.
+#include "world.h"
+
+#include <stdarg.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+
+enum { S_FRAMES, S_SECTIONS, S_SEGMENTS, S_DRAWLIST, S_MIRRORLIST, S_MESHES, S_BATCHES, S_SPRITES,
+       S_TEXTURES, S_IMAGES, S_GLOBALS, NSECT };
+
+#define HEADER_SIZE (16 + 8 * NSECT)
+#define READ_CHUNK (64u * 1024u)  // a read between progress reports
+#define MAX_MESH_VERTS 4096u      // meshNew's limits
+#define MAX_MESH_TRIS 8192u
+#define MAX_TEX_LG 10
+#define MAX_IMAGE_SIDE 1024u
+
+_Static_assert(sizeof(world_frame_t) == 28, "frame record");
+_Static_assert(sizeof(world_section_t) == 24, "section record");
+_Static_assert(sizeof(world_segment_t) == 16, "segment record");
+_Static_assert(sizeof(world_entry_t) == 6, "drawlist entry");
+_Static_assert(sizeof(world_batch_t) == 8, "batch record");
+_Static_assert(sizeof(pc3d_sprite_t) == 20, "sprite record");
+_Static_assert(sizeof(world_globals_t) == 32, "globals");
+
+// Each section's record size; 0 for the variable-size ones.
+static const uint32_t k_record[NSECT] = {
+    sizeof(world_frame_t), sizeof(world_section_t), sizeof(world_segment_t), sizeof(world_entry_t),
+    sizeof(world_entry_t), 0, sizeof(world_batch_t), sizeof(pc3d_sprite_t), 0, 0, sizeof(world_globals_t),
+};
+
+typedef struct {
+  uint32_t version, frames, size;
+  uint32_t count[NSECT], off[NSECT];
+} header_t;
+
+typedef struct {
+  void (*fn)(int pct);
+  uint32_t done, total;
+  int last;
+} progress_t;
+
+static void fail(world_t *w, world_err_t err, const char *fmt, ...) {
+  w->err = err;
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(w->why, sizeof w->why, fmt, ap);
+  va_end(ap);
+}
+
+static uint32_t align4(uint32_t n) { return (n + 3u) & ~3u; }
+
+static uint32_t rd32(const uint8_t *p) {
+  uint32_t v;
+  memcpy(&v, p, sizeof v);
+  return v;
+}
+
+static uint16_t rd16(const uint8_t *p) {
+  uint16_t v;
+  memcpy(&v, p, sizeof v);
+  return v;
+}
+
+static void advance(progress_t *p, uint32_t n) {
+  p->done += n;
+  if (!p->fn) return;
+  int pct = p->total ? (int)((uint64_t)p->done * 100u / p->total) : 100;
+  if (pct > 100) pct = 100;
+  if (pct != p->last) {
+    p->last = pct;
+    p->fn(pct);
+  }
+}
+
+static bool read_all(const PicoCalcAPI *api, pcfile_t f, void *dst, uint32_t len) {
+  uint8_t *d = dst;
+  while (len) {
+    const int n = api->fs->read(f, d, len > READ_CHUNK ? (int)READ_CHUNK : (int)len);
+    if (n <= 0) return false;
+    d += n;
+    len -= (uint32_t)n;
+  }
+  return true;
+}
+
+// len bytes from off into dst, reporting progress a chunk at a time.
+static bool read_span(const PicoCalcAPI *api, pcfile_t f, uint32_t off, uint32_t len, uint8_t *dst,
+                      progress_t *p) {
+  if (!api->fs->seek(f, off)) return false;
+  while (len) {
+    const uint32_t n = len > READ_CHUNK ? READ_CHUNK : len;
+    if (!read_all(api, f, dst, n)) return false;
+    dst += n;
+    len -= n;
+    advance(p, n);
+  }
+  return true;
+}
+
+// The header: magic and version. The rest of the table is checked by check_table.
+static bool read_header(const PicoCalcAPI *api, pcfile_t f, header_t *h, world_t *w) {
+  uint8_t b[HEADER_SIZE];
+  const int size = api->fs->fsize(f);
+  if (size < HEADER_SIZE || !read_all(api, f, b, HEADER_SIZE) || memcmp(b, "MNDR", 4) != 0) {
+    fail(w, WORLD_DAMAGED, "not a world file");
+    return false;
+  }
+  h->size = (uint32_t)size;
+  h->version = rd32(b + 4);
+  h->frames = rd32(b + 8);
+  for (int i = 0; i < NSECT; i++) {
+    h->count[i] = rd32(b + 16 + 8 * i);
+    h->off[i] = rd32(b + 20 + 8 * i);
+  }
+  if (h->version != WORLD_FILE_VERSION) {
+    fail(w, WORLD_WRONG_VERSION, "it is version %u; this Meander reads %u", (unsigned)h->version,
+         (unsigned)WORLD_FILE_VERSION);
+    return false;
+  }
+  return true;
+}
+
+// Sections in order, inside the file, and big enough for their counts.
+static bool check_table(const header_t *h, world_t *w) {
+  for (int i = 0; i < NSECT; i++) {
+    const uint32_t end = i + 1 < NSECT ? h->off[i + 1] : h->size;
+    if (end > h->size) {
+      fail(w, WORLD_DAMAGED, "it is cut short");
+      return false;
+    }
+    if (h->off[i] % 4u || h->off[i] < HEADER_SIZE || h->off[i] > end ||
+        (k_record[i] && h->count[i] > (end - h->off[i]) / k_record[i])) {
+      fail(w, WORLD_DAMAGED, "section %d is out of place", i);
+      return false;
+    }
+  }
+  if (h->count[S_FRAMES] == 0 || h->count[S_FRAMES] != h->frames || h->count[S_SECTIONS] == 0 ||
+      h->count[S_SEGMENTS] == 0 || h->count[S_GLOBALS] != 1 || h->count[S_MESHES] > 0xFFFFu) {
+    fail(w, WORLD_DAMAGED, "its counts disagree");
+    return false;
+  }
+  return true;
+}
+
+static bool entries_ok(const world_t *w, const world_entry_t *e, uint32_t n) {
+  for (uint32_t i = 0; i < n; i++, e++) {
+    if (e->mesh != WORLD_NONE && e->mesh >= w->nmeshes) return false;
+    if (e->batch != WORLD_NONE && (e->batch >= w->nbatches || e->count > w->batches[e->batch].count)) return false;
+  }
+  return true;
+}
+
+// Every index a frame follows, so that no frame can read outside what was loaded.
+static bool check_refs(world_t *w) {
+  for (uint32_t i = 0; i < w->nframes; i++) {
+    if (w->frames[i].segment >= w->nsegments || w->frames[i].section >= w->nsections) {
+      fail(w, WORLD_DAMAGED, "frame %u points nowhere", (unsigned)i);
+      return false;
+    }
+  }
+  for (uint32_t i = 0; i < w->nsections; i++) {
+    const world_section_t *s = &w->sections[i];
+    if (s->first_frame > s->last_frame || s->last_frame >= w->nframes) {
+      fail(w, WORLD_DAMAGED, "section %u has no frames", (unsigned)i);
+      return false;
+    }
+  }
+  for (uint32_t i = 0; i < w->nsegments; i++) {
+    const world_segment_t *s = &w->segments[i];
+    if (s->draw_first > w->ndraw || s->draw_count > w->ndraw - s->draw_first || s->mirror_first > w->nmirror ||
+        s->mirror_count > w->nmirror - s->mirror_first) {
+      fail(w, WORLD_DAMAGED, "segment %u lists past its list", (unsigned)i);
+      return false;
+    }
+  }
+  for (uint32_t i = 0; i < w->nbatches; i++) {
+    const world_batch_t *b = &w->batches[i];
+    if (b->first > w->nsprites || b->count > w->nsprites - b->first) {
+      fail(w, WORLD_DAMAGED, "batch %u runs past the sprites", (unsigned)i);
+      return false;
+    }
+  }
+  if (!entries_ok(w, w->drawlist, w->ndraw) || !entries_ok(w, w->mirrorlist, w->nmirror)) {
+    fail(w, WORLD_DAMAGED, "a draw list names what is not there");
+    return false;
+  }
+  return true;
+}
+
+static void *alloc(const PicoCalcAPI *api, uint32_t n, world_t *w, const char *what) {
+  void *p = api->psram->qmiAlloc(n ? n : 4u);
+  if (!p) fail(w, WORLD_NO_MEMORY, "%u KB for %s", (unsigned)((n + 1023u) / 1024u), what);
+  return p;
+}
+
+// texAdd for each texture in [p, end), in file order, so each slot is its index.
+static bool add_textures(const PicoCalcAPI *api, pc3d_t g, const uint8_t *p, const uint8_t *end, uint32_t n,
+                         world_t *w) {
+  for (uint32_t i = 0; i < n; i++) {
+    const int lw = end - p >= 4 ? p[0] : -1, lh = end - p >= 4 ? p[1] : -1, nm = end - p >= 4 ? p[2] : 0;
+    const bool shaped = lw >= 0 && lh >= 0 && lw <= MAX_TEX_LG && lh <= MAX_TEX_LG && nm >= 1 &&
+                        nm <= (lw < lh ? lw : lh) + 1;
+    uint32_t px = 0;
+    for (int k = 0; shaped && k < nm; k++) px += 1u << (lw - k + lh - k);
+    const uint32_t rec = align4(4u + 2u * px);
+    if (!shaped || rec > (uint32_t)(end - p)) {
+      fail(w, WORLD_DAMAGED, "texture %u is cut short or misshapen", (unsigned)i);
+      return false;
+    }
+    if (api->gfx3d->texAdd(g, lw, lh, nm, (const uint16_t *)(p + 4)) != (int)i) {
+      fail(w, WORLD_REFUSED, "texture %u", (unsigned)i);
+      return false;
+    }
+    w->ntextures = i + 1;
+    p += rec;
+  }
+  return true;
+}
+
+// imageAdd for each sprite image in [p, end), in file order, so each slot is its index.
+static bool add_images(const PicoCalcAPI *api, pc3d_t g, const uint8_t *p, const uint8_t *end, uint32_t n,
+                       world_t *w) {
+  for (uint32_t i = 0; i < n; i++) {
+    const uint32_t iw = end - p >= 8 ? rd16(p) : 0, ih = end - p >= 8 ? rd16(p + 2) : 0;
+    if (iw < 1 || ih < 1 || iw > MAX_IMAGE_SIDE || ih > MAX_IMAGE_SIDE ||
+        align4(8u + 2u * iw * ih) > (uint32_t)(end - p)) {
+      fail(w, WORLD_DAMAGED, "image %u is cut short or misshapen", (unsigned)i);
+      return false;
+    }
+    if (api->gfx3d->imageAdd(g, (int)iw, (int)ih, rd16(p + 4), (const uint16_t *)(p + 8)) != (int)i) {
+      fail(w, WORLD_REFUSED, "image %u", (unsigned)i);
+      return false;
+    }
+    w->nimages = i + 1;
+    p += align4(8u + 2u * iw * ih);
+  }
+  return true;
+}
+
+// meshNew for each mesh in [p, end), its handle and bias kept at its index.
+static bool add_meshes(const PicoCalcAPI *api, const uint8_t *p, const uint8_t *end, world_t *w, progress_t *prog) {
+  for (uint32_t i = 0; i < w->nmeshes; i++) {
+    const uint32_t nv = end - p >= 16 ? rd32(p) : 0, nt = end - p >= 16 ? rd32(p + 4) : 0;
+    const uint32_t body = 22u * nv + 8u * nt;
+    if (nv < 1 || nt < 1 || nv > MAX_MESH_VERTS || nt > MAX_MESH_TRIS || align4(16u + body) > (uint32_t)(end - p)) {
+      fail(w, WORLD_DAMAGED, "mesh %u is cut short or misshapen", (unsigned)i);
+      return false;
+    }
+    const uint8_t *q = p + 16;
+    const pc3d_mesh_desc_t d = {
+        .nverts = (int)nv,
+        .ntris = (int)nt,
+        .xyz = (const float *)q,
+        .uv = (const float *)(q + 12u * nv),
+        .color = (const uint16_t *)(q + 20u * nv),
+        .idx = (const uint16_t *)(q + 22u * nv),
+        .tex = q + 22u * nv + 6u * nt,
+        .flags = q + 22u * nv + 7u * nt,
+    };
+    w->meshes[i] = api->gfx3d->meshNew(&d);
+    if (!w->meshes[i]) {
+      fail(w, WORLD_REFUSED, "mesh %u", (unsigned)i);
+      return false;
+    }
+    memcpy(&w->bias[i], p + 8, sizeof(float));
+    w->mesh_bytes += body;
+    p += align4(16u + body);
+    advance(prog, align4(16u + body));
+  }
+  return true;
+}
+
+static bool open_checked(const PicoCalcAPI *api, const char *path, pcfile_t *f, header_t *h, world_t *w) {
+  memset(w, 0, sizeof *w);
+  *f = api->fs->open(path, "rb");
+  if (!*f) {
+    fail(w, WORLD_MISSING, "%s", path);
+    return false;
+  }
+  if (!read_header(api, *f, h, w)) {
+    api->fs->close(*f);
+    *f = NULL;
+    return false;
+  }
+  return true;
+}
+
+bool world_check(const PicoCalcAPI *api, const char *path, world_t *w) {
+  pcfile_t f;
+  header_t h;
+  if (!open_checked(api, path, &f, &h, w)) return false;
+  api->fs->close(f);
+  return true;
+}
+
+bool world_load(const PicoCalcAPI *api, pc3d_t g, const char *path, world_t *w, void (*progress)(int pct)) {
+  const picocalc_gfx3d_t *g3 = api->gfx3d;
+  pcfile_t f;
+  header_t h;
+  if (!open_checked(api, path, &f, &h, w)) return false;
+  uint8_t *scratch = NULL;
+  bool ok = false;
+  if (!check_table(&h, w)) goto done;
+
+  const uint32_t *o = h.off;
+  const uint32_t lists_len = o[S_MESHES] - o[S_FRAMES], meshes_len = o[S_BATCHES] - o[S_MESHES],
+                 sprites_len = o[S_TEXTURES] - o[S_BATCHES], art_len = o[S_GLOBALS] - o[S_TEXTURES];
+  // Every byte read, and the mesh bytes again as they are made into meshes.
+  progress_t prog = {progress, 0, lists_len + sprites_len + art_len + 2u * meshes_len, -1};
+  advance(&prog, 0);
+
+  if (!api->fs->seek(f, o[S_GLOBALS]) || !read_all(api, f, &w->globals, sizeof w->globals)) {
+    fail(w, WORLD_DAMAGED, "cut short");
+    goto done;
+  }
+  const world_globals_t *gl = &w->globals;
+  if (!g3->setProjection(g, gl->fov_y, gl->znear, gl->zfar)) {
+    fail(w, WORLD_REFUSED, "the projection");
+    goto done;
+  }
+  g3->setFog(g, true, gl->fog_near, gl->fog_far, gl->fog_colour);
+  g3->setSpriteFog(g, true);
+
+  // What every frame reads, kept for the run.
+  w->lists_block = alloc(api, lists_len, w, "the draw lists");
+  w->sprites_block = alloc(api, sprites_len, w, "the sprites");
+  if (!w->lists_block || !w->sprites_block) goto done;
+  w->kept_bytes = lists_len + sprites_len;
+  if (!read_span(api, f, o[S_FRAMES], lists_len, w->lists_block, &prog) ||
+      !read_span(api, f, o[S_BATCHES], sprites_len, w->sprites_block, &prog)) {
+    fail(w, WORLD_DAMAGED, "cut short");
+    goto done;
+  }
+  const uint8_t *lists = w->lists_block, *sprites = w->sprites_block;
+  w->frames = (const world_frame_t *)(lists + o[S_FRAMES] - o[S_FRAMES]);
+  w->sections = (const world_section_t *)(lists + o[S_SECTIONS] - o[S_FRAMES]);
+  w->segments = (const world_segment_t *)(lists + o[S_SEGMENTS] - o[S_FRAMES]);
+  w->drawlist = (const world_entry_t *)(lists + o[S_DRAWLIST] - o[S_FRAMES]);
+  w->mirrorlist = (const world_entry_t *)(lists + o[S_MIRRORLIST] - o[S_FRAMES]);
+  w->batches = (const world_batch_t *)(sprites + o[S_BATCHES] - o[S_BATCHES]);
+  w->sprites = (const pc3d_sprite_t *)(sprites + o[S_SPRITES] - o[S_BATCHES]);
+  w->nframes = h.count[S_FRAMES];
+  w->nsections = h.count[S_SECTIONS];
+  w->nsegments = h.count[S_SEGMENTS];
+  w->ndraw = h.count[S_DRAWLIST];
+  w->nmirror = h.count[S_MIRRORLIST];
+  w->nbatches = h.count[S_BATCHES];
+  w->nsprites = h.count[S_SPRITES];
+  w->nmeshes = h.count[S_MESHES];
+  if (!check_refs(w)) goto done;
+
+  // Textures and images: the renderer copies them, so their bytes go once added.
+  scratch = alloc(api, art_len, w, "the textures");
+  if (!scratch || !read_span(api, f, o[S_TEXTURES], art_len, scratch, &prog)) {
+    if (scratch) fail(w, WORLD_DAMAGED, "cut short");
+    goto done;
+  }
+  const uint8_t *images = scratch + (o[S_IMAGES] - o[S_TEXTURES]);
+  if (!add_textures(api, g, scratch, images, h.count[S_TEXTURES], w) ||
+      !add_images(api, g, images, scratch + art_len, h.count[S_IMAGES], w))
+    goto done;
+  // Only now: setSkyImage refuses a slot texAdd has not given.
+  if (!g3->setSkyImage(g, gl->sky_tex, gl->sky_horizon_row)) {
+    fail(w, WORLD_REFUSED, "the sky, texture %d", (int)gl->sky_tex);
+    goto done;
+  }
+  api->psram->qmiFree(scratch);
+  scratch = NULL;
+
+  // Meshes: meshNew copies the arrays, so the bytes it read from go too.
+  const uint32_t table_len = w->nmeshes * (uint32_t)(sizeof(pc3dmesh_t) + sizeof(float));
+  w->mesh_table = alloc(api, table_len, w, "the mesh table");
+  if (!w->mesh_table) goto done;
+  memset(w->mesh_table, 0, table_len);
+  w->kept_bytes += table_len;
+  w->meshes = w->mesh_table;
+  w->bias = (float *)(w->meshes + w->nmeshes);
+  scratch = alloc(api, meshes_len, w, "the meshes");
+  if (!scratch || !read_span(api, f, o[S_MESHES], meshes_len, scratch, &prog)) {
+    if (scratch) fail(w, WORLD_DAMAGED, "cut short");
+    goto done;
+  }
+  ok = add_meshes(api, scratch, scratch + meshes_len, w, &prog);
+
+done:
+  if (scratch) api->psram->qmiFree(scratch);
+  api->fs->close(f);
+  if (!ok) world_free(api, w);
+  return ok;
+}
+
+void world_free(const PicoCalcAPI *api, world_t *w) {
+  for (uint32_t i = 0; w->meshes && i < w->nmeshes; i++)
+    if (w->meshes[i]) api->gfx3d->meshFree(w->meshes[i]);
+  api->psram->qmiFree(w->mesh_table);
+  api->psram->qmiFree(w->lists_block);
+  api->psram->qmiFree(w->sprites_block);
+  const world_err_t err = w->err;
+  char why[sizeof w->why];
+  memcpy(why, w->why, sizeof why);
+  memset(w, 0, sizeof *w);
+  w->err = err;
+  memcpy(w->why, why, sizeof why);
+}
+
+const char *world_err_title(world_err_t err) {
+  switch (err) {
+    case WORLD_OK: return "";
+    case WORLD_MISSING: return "Meander cannot find its world.bin";
+    case WORLD_WRONG_VERSION: return "world.bin is the wrong version";
+    case WORLD_DAMAGED: return "world.bin is damaged";
+    case WORLD_NO_MEMORY: return "Not enough memory for world.bin";
+    case WORLD_REFUSED: return "The renderer refused world.bin";
+  }
+  return "world.bin did not load";
+}

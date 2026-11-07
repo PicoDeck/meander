@@ -4,7 +4,9 @@ A 3D benchmark and tech demo for PicoDeck: one continuous camera shot along a ri
 valley, ending low among flowers, drawn with the SDK's `gfx3d` on the handheld's 320 x 320 screen.
 The same frames every run, so two firmware builds can be compared.
 
-This repository so far holds the offline world build. The app that plays it comes next.
+This repository holds the offline world build and the native app that plays it. It needs PicoDeck
+firmware with native API 11. `PICODECK` names a PicoDeck firmware checkout for the targets that
+read one (its SDK, renderer and simulator); it defaults to the gfx3d worktree.
 
 ## The world
 
@@ -31,13 +33,51 @@ pip install -r tools/requirements.txt
 make world
 make test
 python3 tools/world/preview.py data/world.bin --frames 0,720,1700 --out /tmp/frames
-make check-render PICODECK=<a PicoDeck firmware checkout>
+make check-render
 ```
 
 `make check-render` builds the firmware's `src/os/gfx3d.c` for the host into `build/hostcheck` (the
 checkout is only read) and draws all 1,800 frames with the calls the app makes. It fails on any
 record dropped for capacity or any hole in the land, and prints what each section draws. Add
-`-o DIR FRAME...` to the program to write frames as PPM files. Without `PICODECK` it is skipped.
+`-o DIR FRAME...` to the program to write frames as PPM files. Without a checkout at `PICODECK` it
+is skipped.
 
 `preview.py` follows the C API's rules but it isn't the renderer: colour and timing count only on
 the device.
+
+## The app
+
+A native C app (`net.picodeck.meander`), built like PicoDeck's other native apps: softfp on the
+single-precision FPU, `-ffp-contract=off`, `-O2`. It checks the firmware's API version, loads
+`world.bin` behind a loading screen, then plays the frames: each one a function of its number,
+drawn, presented and the OS polled, with the idle timer reset so the screen stays lit. The last
+frame stays up until a key; the system menu's Exit leaves at once.
+
+| File | What it does |
+|---|---|
+| `src/main.c` | Startup checks, `dev.json`, the loading screen's progress, the run |
+| `src/world.c` | Reads `world.bin` into the renderer and checks every index a frame follows |
+| `src/run.c` | One frame, and the frame loop with its stage timers |
+| `src/screen.c` | The message and loading screens |
+| `sdk/native/` | PicoDeck's native SDK files, copied by `make sync-sdk` |
+
+```
+make            # build/main.elf
+make stage      # build/stage/meander: main.elf, app.json, world.bin, as /apps/meander holds them
+make test-sim   # tests/test_smoke.py: the app in PicoDeck's simulator
+make sync-sdk   # copy the SDK from PICODECK; commit the result
+```
+
+`make stage` adds `min_psram_kb` to the staged `app.json`: `world.bin`'s size plus 1 MB, so it
+follows the art. Stage on a device with the PicoDeck MCP's `push_app(build/stage/meander, ...)`.
+
+**`dev.json`**, in the app's data folder (`/data/net.picodeck.meander/dev.json`), is for tests and
+reviews. Without it the run is the full, normal one. It may set `first_frame` and `frames_limit`
+(integers), `music` (a path) and `fail_write` (a test hook for the results); any field that is
+missing or not of its type is ignored, so a malformed file gives the full run, still marked as a
+dev run. A `first_frame` past the last frame starts at 0. The app logs what it read
+(`MEANDER dev.json: ...`).
+
+The app logs `MEANDER loaded in N ms ...` (with the firmware, clock and PSRAM figures) before the
+first frame and `MEANDER end: N frames ...` after the last. On the device a native app's log line
+has no `[APP]` prefix.
