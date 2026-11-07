@@ -12,7 +12,7 @@ import numpy as np
 import chunks
 from chunks import (FLOWER, LEVELS, SHORE_LEVELS, TOP_LEVEL, TREE, TUFT, WATER_LEVELS, WATER_NEAR,
                     WATER_RIBBON_FIRST, WATER_TOP)
-from path import FOV_Y, FRAMES, SEGMENT_FRAMES
+from path import FOV_Y, FRAMES, SEGMENT_FRAMES, camera_axes
 
 FRUSTUM_WIDEN = 1.15
 ZNEAR = 0.5
@@ -30,10 +30,35 @@ class Thinning:
     power: float
     last: float
 
-    def counts(self, n, d, area, reach):
-        """How many of each batch to draw: n in it, d its nearest distance, area its cell's."""
-        density = self.peak * np.minimum(1.0, (reach / d) ** self.power)
+    def density(self, d):
+        return self.peak * np.minimum(1.0, (self.reach / np.maximum(d, 0.01)) ** self.power)
+
+    def counts(self, n, density, area, nearest, far=None):
+        """How many of each batch to draw: n in it, `density` its cell's mean target, `area` the
+        cell's, `nearest` its nearest distance. With `far`, everything fades out between 0.6 * far
+        and far: how a kind over its cap gives way, furthest and smallest first, as the
+        storyboard's frames scatter only so far."""
+        if far is not None:
+            density = density * np.clip((far - nearest) / (0.4 * far), 0.0, 1.0)
         return np.minimum(n, density * area + 0.5).astype(int)
+
+
+def _mean_density(thin, bounds, cam, samples=4):
+    """Each cell's target density averaged over a samples x samples grid on it, each point at its
+    nearest to the camera at any frame: a cell spans a range of distances, and the density at its
+    nearest corner alone would keep a far-off carpet thick."""
+    b = np.asarray(bounds, dtype=float)
+    u = (np.arange(samples) + 0.5) / samples
+    xs = b[:, 0, None] + (b[:, 1] - b[:, 0])[:, None] * u
+    zs = b[:, 4, None] + (b[:, 5] - b[:, 4])[:, None] * u
+    px = np.repeat(xs, samples, axis=1)
+    pz = np.tile(zs, samples)
+    py = np.repeat(((b[:, 2] + b[:, 3]) / 2)[:, None], samples * samples, axis=1)
+    points = np.stack((px, py, -pz), axis=-1)
+    dist = np.full(px.shape, np.inf)
+    for eye in cam.eye:
+        dist = np.minimum(dist, np.linalg.norm(points - eye, axis=-1))
+    return thin.density(dist).mean(axis=1)
 
 
 THIN = {
@@ -66,14 +91,12 @@ def segment_cameras(path):
     cams = []
     for first in range(0, FRAMES, SEGMENT_FRAMES):
         f = np.arange(first, first + SEGMENT_FRAMES)
-        yaw, pitch = path["yaw"][f], path["pitch"][f]
-        cy, sy, cp, sp = np.cos(yaw), np.sin(yaw), np.cos(pitch), np.sin(pitch)
-        zero = np.zeros_like(cy)
+        right, up, back = camera_axes(path["yaw"][f], path["pitch"][f])
         cams.append(Camera(
             eye=np.column_stack((path["x"][f], path["y"][f], -path["z"][f])),
-            right=np.column_stack((cy, zero, -sy)),
-            up=np.column_stack((sy * sp, cp, cy * sp)),
-            back=np.column_stack((sy * cp, -sp, cy * cp)),
+            right=right,
+            up=up,
+            back=back,
             mock_x=path["x"][f],
             mock_z=path["z"][f],
         ))
@@ -201,34 +224,32 @@ def _select_water(cam, leaves):
 
 
 def _select_sprites(batches, bounds, cam):
-    """Each listed batch's count. A kind over its cap shortens its reach, so what goes first is
-    what is furthest and smallest."""
+    """Each listed batch's count, a kind over its cap fading out short of its `last`."""
     keys = sorted(batches)
     in_view, nearest = _in_view_and_nearest([bounds[k] for k in keys], cam)
-    rows = {kind: [] for kind in THIN}
-    for k, seen, d in zip(keys, in_view, nearest):
-        if seen and d <= THIN[k[0]].last:
-            rows[k[0]].append((k, len(batches[k]), max(d, 0.01), chunks.PROP_CELL[k[0]] ** 2))
     out = []
-    for kind, members in rows.items():
-        thin = THIN[kind]
-        n = np.array([m[1] for m in members], dtype=float)
-        d = np.array([m[2] for m in members])
-        area = np.array([m[3] for m in members])
-        reach = thin.reach
-        if thin.counts(n, d, area, reach).sum() > CAPS[kind]:
-            lo, hi = 0.0, reach
+    for kind, thin in THIN.items():
+        members = [i for i, k in enumerate(keys) if k[0] == kind and in_view[i] and nearest[i] <= thin.last]
+        if not members:
+            continue
+        n = np.array([len(batches[keys[i]]) for i in members], dtype=float)
+        d = nearest[members]
+        density = _mean_density(thin, [bounds[keys[i]] for i in members], cam)
+        area = chunks.PROP_CELL[kind] ** 2
+        far = None
+        if thin.counts(n, density, area, d).sum() > CAPS[kind]:
+            lo, hi = 0.0, thin.last
             for _ in range(24):
-                reach = (lo + hi) / 2
-                if thin.counts(n, d, area, reach).sum() > CAPS[kind]:
-                    hi = reach
+                far = (lo + hi) / 2
+                if thin.counts(n, density, area, d, far).sum() > CAPS[kind]:
+                    hi = far
                 else:
-                    lo = reach
-            reach = lo
-        for (k, _, _, _), count in zip(members, thin.counts(n, d, area, reach)):
+                    lo = far
+            far = lo
+        for i, count in zip(members, thin.counts(n, density, area, d, far)):
             if count > 0:
-                out.append((k, int(count)))
-    return out
+                out.append((keys[i], int(count)))
+    return sorted(out)
 
 
 def bake_segments(meshes, batches, bounds, path):

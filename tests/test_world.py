@@ -25,6 +25,7 @@ MAX_TERRAIN_VERTS = 629  # under 630: the renderer's fast scratch fits 638
 CHUNK_CELLS = 6
 X0, Z0, WORLD = -400.0, -100.0, 800.0
 MAX_VISIBLE_TRIS = 4000
+NEAREST_SPRITE_DEPTH = 1.6  # the storyboard scatters no prop nearer and draws none at a lesser depth
 MAX_HOLE_PIXELS = 0
 MAX_TREES, MAX_TUFTS, MAX_FLOWERS = 320, 420, 1100
 SECTIONS = [
@@ -461,6 +462,33 @@ def test_sprite_counts_within_the_storyboards(world):
     assert flowers_end > 600, f"the ending has only {flowers_end} flowers"
 
 
+def test_no_sprite_on_screen_nearer_than_the_storyboard_allows(world):
+    """In every frame, each sprite the frame draws whose box reaches the screen is at least 1.6 m
+    deep, the storyboard's limit. Depth is never more than distance, so it is at least 1.6 m
+    away too. Measured as the renderer places sprites: centred on (x, y, z), `size` high, as wide
+    as its image's shape makes it."""
+    aspect = np.array([im.w / im.h for im in world.images])
+    worst = (np.inf, None)
+    for seg in range(len(world.segments)):
+        listed = [world.batch_sprites(int(e["batch"]), int(e["count"]))
+                  for e in world.segment_entries(seg) if e["batch"] != NONE and e["count"] > 0]
+        s = np.concatenate(listed)
+        p = np.column_stack((s["x"], s["y"], s["z"])).astype(float)
+        size = s["size"].astype(float)
+        for frame in range(seg * world.segment_frames, (seg + 1) * world.segment_frames):
+            right, up, back = camera_axes(float(world.frames[frame]["yaw"]), float(world.frames[frame]["pitch"]))
+            d = p - np.array(world.frames[frame]["eye"], dtype=float)
+            depth = -(d @ back)
+            k = FOCAL / np.maximum(depth, 1e-6)
+            sx, sy = 160.0 + (d @ right) * k, 160.0 - (d @ up) * k
+            h = size * k
+            w = h * aspect[s["slot"]]
+            shown = (depth > 0) & (sx + w / 2 > 0) & (sx - w / 2 < 320) & (sy + h / 2 > 0) & (sy - h / 2 < 320)
+            if shown.any() and depth[shown].min() < worst[0]:
+                worst = (float(depth[shown].min()), frame)
+    assert worst[0] >= NEAREST_SPRITE_DEPTH, f"frame {worst[1]}: a sprite on screen at {worst[0]:.2f} m"
+
+
 def test_sprites_stand_on_the_ground(world, terrain):
     s = world.sprites
     base = s["y"].astype(float) - s["size"].astype(float) / 2
@@ -480,8 +508,12 @@ def test_batches_cover_each_sprite_once(world):
 
 def test_modulators_land_at_x1(world):
     """A texel at 31 (63 for green) times a vertex colour at its maximum is x1.5, so a tile whose
-    mean is not 2/3 of the maximum shifts the whole world's brightness."""
-    for slot in range(TEX_WATER):
+    mean is not 2/3 of the maximum shifts the whole world's brightness. Water too: its colour is in
+    its vertices, which are what the fog reaches."""
+    for m in world.meshes:
+        if m.kind == MESH_WATER:
+            assert (m.color == m.color[0]).all() and m.color[0] != 0xFFFF
+    for slot in range(TEX_SKY):
         tex = world.textures[slot]
         assert tex.nmips == 5 and tex.lg_w == 6 and tex.lg_h == 6
         for mip in tex.mips:
@@ -508,7 +540,8 @@ def test_sky_and_globals(world):
     assert np.ptp((top >> 11) & 31) <= 1 and np.ptp((top >> 5) & 63) <= 2 and np.ptp(top & 31) <= 1
 
 
-def test_every_image_is_keyed_and_uses_its_key_only_for_holes(world):
+def test_every_image_is_keyed(world):
+    """Each image has a key, and both keyed (hole) and opaque pixels."""
     assert len(world.images) == 10
     for im in world.images:
         assert im.key != 0

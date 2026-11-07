@@ -35,8 +35,9 @@ STOPS = (
     (1065, 395.0, -62.0, 7.0, 600.0, -20.0, 122.0),
     (1350, 455.0, -34.0, 3.0, 560.0, -30.0, 128.0),
     (1700, 462.0, -36.0, 0.95, 560.0, -30.0, 140.0),
-    # Where the ending settles: a little further on, a little lower. The camera stops dead here.
-    (1799, 462.7, -36.1, 0.88, 560.0, -30.0, 140.5),
+    # Where the ending settles: 15 cm on, a little lower. The camera stops dead here. Each metre it
+    # moves on is a metre the nearest flowers must stand back at stop 6 (chunks.NEAREST_DEPTH).
+    (1799, 462.15, -36.02, 0.93, 560.0, -30.0, 140.2),
 )
 
 # The ground the camera's height is measured from is smoothed by this much (metres), so that it
@@ -76,6 +77,15 @@ def _spline(t, v, frames):
     u2, u3 = u * u, u * u * u
     return ((2 * u3 - 3 * u2 + 1) * v[i] + (u3 - 2 * u2 + u) * h * m[i]
             + (-2 * u3 + 3 * u2) * v[i + 1] + (u3 - u2) * h * m[i + 1])
+
+
+def camera_axes(yaw, pitch):
+    """The camera's right, up and back in the world, the columns of Ry(yaw) * Rx(pitch) as the C
+    API builds it: arrays of n x 3 for arrays of n angles. Depth is -(d . back)."""
+    cy, sy, cp, sp = np.cos(yaw), np.sin(yaw), np.cos(pitch), np.sin(pitch)
+    zero = np.zeros_like(cy)
+    return (np.column_stack((cy, zero, -sy)), np.column_stack((sy * sp, cp, cy * sp)),
+            np.column_stack((sy * cp, -sp, cy * cp)))
 
 
 def build_path(terrain):

@@ -7,6 +7,8 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.ndimage import gaussian_filter, map_coordinates, zoom
 
+from worldfile import TEX_FOREST, TEX_MEADOW, TEX_ROCK, TEX_SAND, TEX_SNOW
+
 N = 1024
 WORLD = 800.0
 CELL = WORLD / N
@@ -89,13 +91,13 @@ class Terrain:
         return sample(self.ground_map, x, z)
 
     def material_at(self, x, z):
-        """A triangle's material from its centre, the mockup's order of precedence. 0 meadow,
-        1 forest, 2 rock, 3 snow, 4 sand (the texture slots)."""
-        out = np.zeros(np.shape(x), dtype=np.uint8)
-        out[sample(self.bank, x, z) > 0.45] = 4
-        out[sample(self.forest, x, z) > 0.5] = 1
-        out[sample(self.rock, x, z) > 0.5] = 2
-        out[sample(self.snow, x, z) > 0.5] = 3
+        """A triangle's material from its centre, as its texture slot, in the mockup's order of
+        precedence: snow, rock, forest, sand, meadow."""
+        out = np.full(np.shape(x), TEX_MEADOW, dtype=np.uint8)
+        out[sample(self.bank, x, z) > 0.45] = TEX_SAND
+        out[sample(self.forest, x, z) > 0.5] = TEX_FOREST
+        out[sample(self.rock, x, z) > 0.5] = TEX_ROCK
+        out[sample(self.snow, x, z) > 0.5] = TEX_SNOW
         return out
 
 

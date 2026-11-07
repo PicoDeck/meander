@@ -15,9 +15,12 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.ndimage import distance_transform_edt, gaussian_filter
 
+import art
 from art import rgb565
+from path import FOCAL, camera_axes
 from terrain import CELL, N, WORLD, X0, Z0, river_x, sample
-from worldfile import SPRITE_DT
+from worldfile import (FLOWER_SLOTS, MESH_LAND, MESH_SKIRT, MESH_WATER, PINE_SLOTS, SPRITE_DT, TEX_FOREST,
+                       TEX_ROCK, TEX_SNOW, TEX_WATER, TUFT_SLOTS)
 
 # ── Terrain levels ──────────────────────────────────────────────────────────
 
@@ -49,8 +52,6 @@ WATER_FLOOR = -0.05  # a skirt stops here: below the water it would paint over t
 COLOUR_BLUR = 0.12  # of a level's spacing
 POND_RAISE = 0.02  # land beyond the near water's reach stays above the plane: nothing fills a pond
 
-TEX_FOREST, TEX_ROCK, TEX_SNOW, TEX_WATER = 1, 2, 3, 5
-MESH_LAND, MESH_SKIRT, MESH_WATER = range(3)
 
 
 @dataclass
@@ -393,7 +394,7 @@ def water_mesh(key):
     return MeshData(
         xyz=_flip_z(vx, np.zeros_like(vx), vz),
         uv=_shift_uv(np.column_stack((vx, vz)) / UV_REPEAT),
-        color=np.full(len(vx), 0xFFFF, dtype=np.uint16),
+        color=np.full(len(vx), art.water_colour(), dtype=np.uint16),
         idx=tris.astype(np.uint16),
         tex=np.full(len(tris), TEX_WATER, dtype=np.uint8),
         flags=np.zeros(len(tris), dtype=np.uint8),
@@ -406,12 +407,18 @@ def water_mesh(key):
 # ── Props ───────────────────────────────────────────────────────────────────
 TREE, FLOWER, TUFT = range(3)
 PROP_CELL = {TREE: 32.0, FLOWER: 8.0, TUFT: 8.0}  # metres. Short-range props, smaller bins
-_PINE_SLOT, _FLOWER_SLOT, _TUFT_SLOT = 0, 3, 7
-LOW_CAMERA = 1.6  # metres over the ground: where the camera flies this low, keep props off its line
-FLOWER_NEAR_PATH = 1.0  # or one would fill the screen
-TUFT_NEAR_PATH = 2.0
+# Width over height of each kind's images, for where a sprite's box lands on screen.
+_ASPECT = {TREE: art.PINE_SIZE[0] / art.PINE_SIZE[1], FLOWER: art.FLOWER_SIZE[0] / art.FLOWER_SIZE[1],
+           TUFT: art.TUFT_SIZE[0] / art.TUFT_SIZE[1]}
+# The storyboard never shows a prop nearer than this: it scatters none nearer and draws none
+# whose depth is less. Here no prop comes on screen at a lesser depth in any frame, and the props
+# that come within NEAR_RAMP of that thin out gradually, so the gap along the camera's line has
+# no hard edge.
+NEAREST_DEPTH = 1.6
+NEAR_RAMP = 0.35
+_NEAR_SEARCH = 3.0  # metres, plus a sprite's size, off the camera's line: none further is that near
 _WEDGE = 0.72  # half the angle a flower bed covers, radians: a little wider than the view
-_BED_MAX_DENSITY = 34.0  # a square metre, the most a bed gets
+_BED_MAX_DENSITY = 100.0  # a square metre, the most a bed gets
 
 
 @dataclass
@@ -422,17 +429,51 @@ class Prop:
     slot: np.ndarray
 
 
-def _path_distance(path, frames=slice(None)):
-    """Metres from each map cell to the nearest point of those frames of the camera's path."""
+def _path_distance(path):
+    """Metres from each map cell to the nearest point of the camera's path."""
     mask = np.ones((N, N), dtype=bool)
-    ci = np.clip(((path["x"][frames] - X0) / CELL).astype(int), 0, N - 1)
-    cj = np.clip(((path["z"][frames] - Z0) / CELL).astype(int), 0, N - 1)
+    ci = np.clip(((path["x"] - X0) / CELL).astype(int), 0, N - 1)
+    cj = np.clip(((path["z"] - Z0) / CELL).astype(int), 0, N - 1)
     mask[cj, ci] = False
     return distance_transform_edt(mask) * CELL
 
 
 def _thrown(rng, count):
     return rng.uniform(X0, X0 + WORLD, count), rng.uniform(Z0, Z0 + WORLD, count)
+
+
+def nearest_on_screen(path, ground, x, z, size, aspect):
+    """Per sprite standing at (x, z) on `ground`: the least depth at which any frame shows any of
+    its box, inf if it is never within _NEAR_SEARCH + its size of the eye. As the renderer places
+    it: centred size / 2 above the ground, `size` high and `aspect` times that wide."""
+    out = np.full(len(x), np.inf)
+    eyes = np.column_stack((path["x"], path["y"], -path["z"]))
+    right, up, back = camera_axes(path["yaw"], path["pitch"])
+    centre = np.column_stack((x, ground + size / 2, -np.asarray(z)))
+    for f0 in range(0, len(eyes), 120):
+        f = slice(f0, f0 + 120)
+        e = eyes[f]
+        reach = _NEAR_SEARCH + size[None, :]
+        near = (np.hypot(x[None, :] - e[:, None, 0], -z[None, :] - e[:, None, 2]) < reach).any(axis=0)
+        if not near.any():
+            continue
+        d = centre[None, near, :] - e[:, None, :]
+        depth = -np.einsum("fmk,fk->fm", d, back[f])
+        k = FOCAL / np.maximum(depth, 1e-6)
+        sx = 160.0 + np.einsum("fmk,fk->fm", d, right[f]) * k
+        sy = 160.0 - np.einsum("fmk,fk->fm", d, up[f]) * k
+        h = size[near] * k
+        w = h * aspect[near]
+        shown = (depth > 0) & (sx + w / 2 > 0) & (sx - w / 2 < 320) & (sy + h / 2 > 0) & (sy - h / 2 < 320)
+        out[near] = np.minimum(out[near], np.where(shown, depth, np.inf).min(axis=0))
+    return out
+
+
+def _clear_of_camera(terrain, path, rng, p, aspect):
+    """The props that never come too near the camera, with fewer kept as they come closer."""
+    nearest = nearest_on_screen(path, terrain.ground(p.x, p.z), p.x, p.z, p.size, np.full(len(p.x), aspect))
+    keep = rng.random(len(p.x)) < np.clip((nearest - NEAREST_DEPTH) / NEAR_RAMP, 0.0, 1.0)
+    return Prop(p.x[keep], p.z[keep], p.size[keep], p.slot[keep])
 
 
 def _trees(t, dist, rng):
@@ -444,12 +485,26 @@ def _trees(t, dist, rng):
     keep = rng.random(len(px)) < density / full
     size = rng.uniform(13, 21, len(px))
     slot = rng.integers(0, 3, len(px))
-    return Prop(px[keep], pz[keep], size[keep], _PINE_SLOT + slot[keep])
+    return Prop(px[keep], pz[keep], size[keep], PINE_SLOTS.start + slot[keep])
 
 
-def _bed(t, low, rng, eye, aim, law, reach):
+def _storyboard_law(count, near, spread):
+    """The density, a square metre at range r, of the storyboard's scatter for a dense frame:
+    `count` flowers at range near + spread * u ** 1.7 (u uniform) across +-0.62 rad of bearing."""
+    power, half = 1.7, 0.62
+
+    def law(r):
+        u = (np.clip(r - near, 1e-6, spread) / spread) ** (1.0 / power)
+        density = count / (power * spread) * u ** (1.0 - power) / (2.0 * half * r)
+        return np.where((r > near) & (r < near + spread), density, 0.0)
+
+    return law
+
+
+def _bed(t, rng, eye, aim, law, reach):
     """A flower bed in the wedge a stop looks along: density law(range from its eye), the meadow
-    only. These stand in for the storyboard's dense frames, which scatter round each camera."""
+    only, fading out over the last 30% of `reach`. These stand in for the storyboard's dense
+    frames, which scatter round each camera."""
     span = reach + 5.0
     full = _BED_MAX_DENSITY
     bx = eye[0] + rng.uniform(-span, span, int((2 * span) ** 2 * full))
@@ -461,19 +516,19 @@ def _bed(t, low, rng, eye, aim, law, reach):
     density = density * np.clip((reach - rng_t) / (0.3 * reach), 0, 1)
     keep = rng.random(len(bx)) < density / full
     keep &= sample(t.meadow_mask.astype(float), bx, bz, 0) > 0.5
-    keep &= sample(low, bx, bz) >= FLOWER_NEAR_PATH
     return bx[keep], bz[keep]
 
 
-def _flowers(t, dist, low, path, rng):
+def _flowers(t, dist, path, rng):
     def stop(frame):
         eye = np.array((path["x"][frame], path["z"][frame]))
         aim = np.array((path["aim_x"][frame], path["aim_z"][frame])) - eye
         return eye, aim / np.linalg.norm(aim)
 
-    # The ending's carpet, about the storyboard's 1,100 in 20 m, and the meadow's, 800 in 60 m.
-    x6, z6 = _bed(t, low, rng, *stop(1700), lambda r: 181.0 * r ** -1.7, 90.0)
-    x5, z5 = _bed(t, low, rng, *stop(1350), lambda r: 105.0 * r ** -1.5, 80.0)
+    # The ending's carpet and the meadow's, as the storyboard scatters them for s6 and s5
+    # (mockup/board.sh: 1,100 from 1.6 m over 20 m; 800 from 4 m over 60 m).
+    x6, z6 = _bed(t, rng, *stop(1700), _storyboard_law(1100, 1.6, 20.0), 24.0)
+    x5, z5 = _bed(t, rng, *stop(1350), _storyboard_law(800, 4.0, 60.0), 70.0)
 
     # Thin drifts along the whole route, where the mockup's drifts are.
     drift_full = 0.6
@@ -481,7 +536,6 @@ def _flowers(t, dist, low, path, rng):
     density = drift_full * np.exp(-sample(dist, dx, dz) / 45.0) * (sample(t.n_patch, dx, dz, 0) > 0.05)
     keep = rng.random(len(dx)) < density / drift_full
     keep &= sample(t.meadow_mask.astype(float), dx, dz, 0) > 0.5
-    keep &= sample(low, dx, dz) >= FLOWER_NEAR_PATH
 
     px = np.concatenate((x6, x5, dx[keep]))
     pz = np.concatenate((z6, z5, dz[keep]))
@@ -489,32 +543,31 @@ def _flowers(t, dist, low, path, rng):
     other = rng.integers(0, 4, len(px))
     hue = np.where(rng.random(len(px)) < 0.55, other, hue)
     size = rng.uniform(0.30, 0.52, len(px))
-    return Prop(px, pz, size, _FLOWER_SLOT + hue)
+    return Prop(px, pz, size, FLOWER_SLOTS.start + hue)
 
 
-def _tufts(t, dist, low, rng):
+def _tufts(t, dist, rng):
     full = 2.4
     px, pz = _thrown(rng, int(WORLD * WORLD * full))
     density = full * np.exp(-sample(dist, px, pz) / 14.0)
     keep = rng.random(len(px)) < density / full
     keep &= sample(t.meadow_mask.astype(float), px, pz, 0) > 0.5
-    keep &= sample(low, px, pz) >= TUFT_NEAR_PATH
     size = rng.uniform(0.28, 0.5, len(px))
     slot = rng.integers(0, 3, len(px))
-    return Prop(px[keep], pz[keep], size[keep], _TUFT_SLOT + slot[keep])
+    return Prop(px[keep], pz[keep], size[keep], TUFT_SLOTS.start + slot[keep])
 
 
 def scatter_props(terrain, path, seed=77):
-    """Trees, flowers and tufts over the map, by kind. Seeded, and each kind has its own stream,
-    so retuning one moves nothing of the others."""
+    """Trees, flowers and tufts over the map, by kind, none too near the camera. Seeded, and each
+    kind has its own stream, so retuning one moves nothing of the others."""
     dist = _path_distance(path)
-    clearance = path["y"] - terrain.ground(path["x"], path["z"])
-    low = _path_distance(path, clearance < LOW_CAMERA)
-    return {
+    made = {
         TREE: _trees(terrain, dist, np.random.default_rng(seed)),
-        FLOWER: _flowers(terrain, dist, low, path, np.random.default_rng(seed + 1)),
-        TUFT: _tufts(terrain, dist, low, np.random.default_rng(seed + 2)),
+        FLOWER: _flowers(terrain, dist, path, np.random.default_rng(seed + 1)),
+        TUFT: _tufts(terrain, dist, np.random.default_rng(seed + 2)),
     }
+    return {kind: _clear_of_camera(terrain, path, np.random.default_rng(seed + 10 + kind), p, _ASPECT[kind])
+            for kind, p in made.items()}
 
 
 def prop_batches(terrain, props, seed=91):

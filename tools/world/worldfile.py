@@ -25,12 +25,28 @@ images[]      var  in slot order: u16 w, h, key, pad; u16 pixels[w*h]; pad to 4
 globals       32 B one record: i32 sky_tex, sky_horizon_row; f32 fog_near, fog_far;
                    u16 fog_colour, pad; f32 fov_y, znear, zfar
 
-Drawing a frame, with one context: once, setProjection(fov_y, znear, zfar), setFog(true, fog_near,
-fog_far, fog_colour), setSpriteFog(true), setSkyImage(sky_tex, sky_horizon_row), the textures and
-images added in order (their slots are their indices) and every mesh made with meshNew. Then per
-frame: setCamera(eye, yaw, pitch, 0); begin; for each entry of the frame's segment's drawlist, in
-order, drawMesh(mesh, NULL, origin, 1, the mesh's bias) and drawSprites(the batch's first
-sprite_count, sprite_count, 0); end.
+Drawing it with the C API (sdk/native/os.h), in this order:
+  Once, at load:
+    g = create(6000): the capacity is records (triangles and sprites) per scene, and the plan fixes
+        6000. A frame here needs at most about 3,050 (tools/hostcheck prints the figure). A
+        reflecting frame (Task 12) is two scenes, each with its own begin and its own records.
+    setProjection(g, fov_y, znear, zfar). Without it the context keeps its 60 degree default.
+    setFog(g, true, fog_near, fog_far, fog_colour); setSpriteFog(g, true).
+    texAdd(g, lg_w, lg_h, nmips, pixels) for each texture in file order: the slot it returns is its
+        index here, and meshes name textures by that slot.
+    imageAdd(g, w, h, key, pixels) for each image in file order: the same for sprites' slots.
+    setSkyImage(g, sky_tex, sky_horizon_row), only now: it refuses a slot texAdd has not given yet.
+    meshNew(&desc) for each mesh, its id being its index here. meshNew copies the arrays, so the
+        bytes it read from can go; the mesh itself must outlive every scene that draws it, so keep
+        them all for the whole run.
+  Per frame:
+    setCamera(g, eye, yaw, pitch, 0)
+    begin(g, false, 0): no clear, as the sky image fills the whole view.
+    for each entry of the frame's segment's drawlist, in order:
+        mesh != 0xFFFF: drawMesh(g, mesh, NULL, origin, 1.0f, the mesh's bias), origin being a
+            real float[3] of zeros (rot may be NULL, pos may not)
+        batch != 0xFFFF: drawSprites(g, &sprites[batch.first], sprite_count, 0)
+    end(g)
 
 Coordinates are the C API's: right-handed, y up, the camera looks along -z at yaw 0. The river
 valley runs towards -z; the design's "z" (a stop at z = 205) is world z = -205. Colours are
@@ -64,9 +80,10 @@ BATCH_DT = np.dtype([("first", "<u4"), ("count", "<u4")])
 SPRITE_DT = np.dtype([("x", "<f4"), ("y", "<f4"), ("z", "<f4"), ("size", "<f4"), ("slot", "<u4")])
 GLOBALS_FMT = "<iiffHHfff"
 
-TEX_WATER = 5
-TEX_SKY = 6
-MESH_LAND, MESH_SKIRT, MESH_WATER = 0, 1, 2
+# Texture slots, in file order; the first five are the land's materials.
+TEX_MEADOW, TEX_FOREST, TEX_ROCK, TEX_SNOW, TEX_SAND, TEX_WATER, TEX_SKY = range(7)
+MESH_LAND, MESH_SKIRT, MESH_WATER = range(3)
+# Image slots, in file order.
 PINE_SLOTS = range(3)
 FLOWER_SLOTS = range(3, 7)
 TUFT_SLOTS = range(7, 10)

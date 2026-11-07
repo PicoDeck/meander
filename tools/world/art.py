@@ -1,9 +1,11 @@
 """Placeholder art, regenerated from the mockup's seeds: tile textures, sprites and the sky.
 
-A tile but water is a modulator: a texel times the vertex colour. The C API takes a texel at its
-maximum times a vertex colour at its maximum as x1.5, so a modulator's mean belongs at 2/3 of the
-maximum, or the whole world shifts in brightness. Water's vertices are white, so its texels are
-its colours over 1.5."""
+Every tile is a modulator: a texel times the vertex colour, which carries the colour itself. The
+C API takes a texel at its maximum times a vertex colour at its maximum as x1.5, so a modulator's
+mean belongs at 2/3 of the maximum, or the whole world shifts in brightness. Only vertex colours
+are fogged, so water's colour is in its vertices too (water_colour), or far water would stay as
+saturated as near water."""
+import functools
 import math
 
 import numpy as np
@@ -87,18 +89,25 @@ def _quantise_modulator(m):
 def build_tiles():
     """Each tile's five mips (64 .. 4) as one flat RGB565 array, in texture slot order."""
     tiles = []
-    for name, (pal, seed, blob) in zip(TILE_NAMES, _PALETTES):
+    for pal, seed, blob in _PALETTES:
         levels = _biased_mips(_pixel_tile(pal, seed, blob))
-        if name == "water":
-            packed = [rgb565(m / TEXEL_MAX_MEANS) for m in levels]
-        else:
-            packed = [_quantise_modulator(m / m.reshape(-1, 3).mean(axis=0)) for m in levels]
+        packed = [_quantise_modulator(m / m.reshape(-1, 3).mean(axis=0)) for m in levels]
         tiles.append(np.concatenate([p.ravel() for p in packed]))
     return tiles
 
 
+@functools.cache
+def water_colour():
+    """The water tile's mean colour, RGB565: what water's vertices carry."""
+    pal, seed, blob = _PALETTES[TILE_NAMES.index("water")]
+    return int(rgb565(_pixel_tile(pal, seed, blob).reshape(-1, 3).mean(axis=0)))
+
+
 # ── Sprites ──────────────────────────────────────────────────────────────────
-def _pine_sprite(w=40, h=88, seed=0):
+PINE_SIZE, FLOWER_SIZE, TUFT_SIZE = (40, 88), (16, 26), (22, 16)  # width, height
+
+
+def _pine_sprite(w=PINE_SIZE[0], h=PINE_SIZE[1], seed=0):
     r = np.random.default_rng(seed)
     img = np.zeros((h, w, 4))
     for y in range(h - 10):
@@ -118,7 +127,7 @@ def _pine_sprite(w=40, h=88, seed=0):
 
 def _flower_sprite(col, seed):
     r = np.random.default_rng(seed)
-    w, h = 16, 26
+    w, h = FLOWER_SIZE
     img = np.zeros((h, w, 4))
     for y in range(9, h):
         x = 8 + int(round(1.2 * math.sin(y * 0.4 + seed)))
@@ -145,7 +154,7 @@ def _flower_sprite(col, seed):
 
 def _tuft_sprite(seed):
     r = np.random.default_rng(seed)
-    w, h = 22, 16
+    w, h = TUFT_SIZE
     img = np.zeros((h, w, 4))
     for _ in range(11):
         x = r.uniform(3, w - 4)
@@ -184,8 +193,10 @@ _BAYER = np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]
 
 def build_sky(focal):
     """The panorama: the mockup's gradient and clouds round a full turn, joined at the seam.
-    The renderer scrolls one texel per pixel, a turn being 2 pi * focal pixels, so this repeats a
-    little sooner than a real turn; the shot's yaw stays well inside one repeat."""
+    The renderer scrolls one texel per pixel and a radian is `focal` pixels, so the 1024 columns
+    span 1024 / focal = 4 radians, not 2 pi: the panorama repeats after 4 rad of yaw, and the
+    clouds, laid out here round a whole turn, have their bearings squeezed 1.57 times. The shot's
+    yaw stays within 0.7 rad, so no repeat shows."""
     rows = np.arange(SKY_H) + 0.5
     cols = np.arange(SKY_W) + 0.5
     e = (SKY_HORIZON_ROW - rows) / focal  # elevation, as a tangent
