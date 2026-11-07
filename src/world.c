@@ -324,11 +324,47 @@ bool world_load(const PicoCalcAPI *api, pc3d_t g, const char *path, world_t *w, 
   g3->setFog(g, true, gl->fog_near, gl->fog_far, gl->fog_colour);
   g3->setSpriteFog(g, true);
 
-  // What every frame reads, kept for the run.
+  // Textures and images: the renderer copies them, so their bytes go once added.
+  scratch = alloc(api, art_len, w, "the textures");
+  if (!scratch || !read_span(api, f, o[S_TEXTURES], art_len, scratch, &prog)) {
+    if (scratch) fail(w, WORLD_DAMAGED, "cut short");
+    goto done;
+  }
+  const uint8_t *images = scratch + (o[S_IMAGES] - o[S_TEXTURES]);
+  if (!add_textures(api, g, scratch, images, h.count[S_TEXTURES], w) ||
+      !add_images(api, g, images, scratch + art_len, h.count[S_IMAGES], w))
+    goto done;
+  // Only now: setSkyImage refuses a slot texAdd has not given.
+  if (!g3->setSkyImage(g, gl->sky_tex, gl->sky_horizon_row)) {
+    fail(w, WORLD_REFUSED, "the sky, texture %d", (int)gl->sky_tex);
+    goto done;
+  }
+  api->psram->qmiFree(scratch);
+  scratch = NULL;
+
+  // Meshes: meshNew copies the arrays, so the bytes it read from go too.
+  w->nmeshes = h.count[S_MESHES];
+  const uint32_t table_len = w->nmeshes * (uint32_t)(sizeof(pc3dmesh_t) + sizeof(float));
+  w->mesh_table = alloc(api, table_len, w, "the mesh table");
+  if (!w->mesh_table) goto done;
+  memset(w->mesh_table, 0, table_len);
+  w->meshes = w->mesh_table;
+  w->bias = (float *)(w->meshes + w->nmeshes);
+  scratch = alloc(api, meshes_len, w, "the meshes");
+  if (!scratch || !read_span(api, f, o[S_MESHES], meshes_len, scratch, &prog)) {
+    if (scratch) fail(w, WORLD_DAMAGED, "cut short");
+    goto done;
+  }
+  if (!add_meshes(api, scratch, scratch + meshes_len, w, &prog)) goto done;
+  api->psram->qmiFree(scratch);
+  scratch = NULL;
+
+  // What every frame reads, kept for the run. Allocated last, so that they can take the
+  // hole the meshes' bytes leave below the meshes.
   w->lists_block = alloc(api, lists_len, w, "the draw lists");
   w->sprites_block = alloc(api, sprites_len, w, "the sprites");
   if (!w->lists_block || !w->sprites_block) goto done;
-  w->kept_bytes = lists_len + sprites_len;
+  w->kept_bytes = lists_len + sprites_len + table_len;
   if (!read_span(api, f, o[S_FRAMES], lists_len, w->lists_block, &prog) ||
       !read_span(api, f, o[S_BATCHES], sprites_len, w->sprites_block, &prog)) {
     fail(w, WORLD_DAMAGED, "cut short");
@@ -349,41 +385,7 @@ bool world_load(const PicoCalcAPI *api, pc3d_t g, const char *path, world_t *w, 
   w->nmirror = h.count[S_MIRRORLIST];
   w->nbatches = h.count[S_BATCHES];
   w->nsprites = h.count[S_SPRITES];
-  w->nmeshes = h.count[S_MESHES];
-  if (!check_refs(w)) goto done;
-
-  // Textures and images: the renderer copies them, so their bytes go once added.
-  scratch = alloc(api, art_len, w, "the textures");
-  if (!scratch || !read_span(api, f, o[S_TEXTURES], art_len, scratch, &prog)) {
-    if (scratch) fail(w, WORLD_DAMAGED, "cut short");
-    goto done;
-  }
-  const uint8_t *images = scratch + (o[S_IMAGES] - o[S_TEXTURES]);
-  if (!add_textures(api, g, scratch, images, h.count[S_TEXTURES], w) ||
-      !add_images(api, g, images, scratch + art_len, h.count[S_IMAGES], w))
-    goto done;
-  // Only now: setSkyImage refuses a slot texAdd has not given.
-  if (!g3->setSkyImage(g, gl->sky_tex, gl->sky_horizon_row)) {
-    fail(w, WORLD_REFUSED, "the sky, texture %d", (int)gl->sky_tex);
-    goto done;
-  }
-  api->psram->qmiFree(scratch);
-  scratch = NULL;
-
-  // Meshes: meshNew copies the arrays, so the bytes it read from go too.
-  const uint32_t table_len = w->nmeshes * (uint32_t)(sizeof(pc3dmesh_t) + sizeof(float));
-  w->mesh_table = alloc(api, table_len, w, "the mesh table");
-  if (!w->mesh_table) goto done;
-  memset(w->mesh_table, 0, table_len);
-  w->kept_bytes += table_len;
-  w->meshes = w->mesh_table;
-  w->bias = (float *)(w->meshes + w->nmeshes);
-  scratch = alloc(api, meshes_len, w, "the meshes");
-  if (!scratch || !read_span(api, f, o[S_MESHES], meshes_len, scratch, &prog)) {
-    if (scratch) fail(w, WORLD_DAMAGED, "cut short");
-    goto done;
-  }
-  ok = add_meshes(api, scratch, scratch + meshes_len, w, &prog);
+  ok = check_refs(w);
 
 done:
   if (scratch) api->psram->qmiFree(scratch);
