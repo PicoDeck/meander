@@ -109,11 +109,11 @@ CAPS = {TREE: 320, FLOWER: 1100, TUFT: 420}
 # and tufts choose by quarter of their cell (chunks.QUARTERED): the same sprites the cell's count
 # draws, split by where they stand, so the thinning is untouched.
 # A level's every row read is a texel line or more, so a finer image costs where it is minified
-# (Task 14c, on the device). Trees leave their finest level at 1.5x minified, not 2x: the half level
-# there is magnified at most 1.33x, the same tree, and the meadow's forest edge reads half the lines.
+# (Task 14c, on the device). Trees leave each level at 1.5x minified, not 2x: the next one there is
+# magnified at most 1.33x, the same tree, and the meadow's forest edge reads half the lines.
 # Flowers and tufts draw their finest level only where it is not minified at all: from there to 2x
 # the half level stands in, magnified at most 2x, pixel art as the look has it.
-LEVEL_MINIFY = {TREE: (1.5, 2.0), FLOWER: (1.0, 2.0), TUFT: (1.0,)}
+LEVEL_MINIFY = {TREE: (1.5, 1.5), FLOWER: (1.0, 2.0), TUFT: (1.0,)}
 # Rocks: listed where the land under them is fine enough to have a shoreline (SHORE_LEVELS), so
 # that the near water lies round them and no ribbon sorts over them, and nearer than the last
 # distance (metres, nearest point at any frame of the segment): at level 0 nearer than the first,
