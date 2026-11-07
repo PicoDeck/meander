@@ -113,11 +113,12 @@ memory before the clock starts), then plays the frames: each one a function of i
 presented and the OS polled, with the idle timer reset so the screen stays lit. A frame that reflects
 is two scenes: what it mirrors, reflected and clipped to the water's rows, then the frame itself with
 the near water blended over that. The water's texture scrolls 0.004 repeats a frame. The music,
-`music.qoa` beside `main.elf`, starts just before the first frame and loops; nothing touches it
-while the frames are timed. After the last frame the app writes the results and shows them until a
-key, and the music fades out over 3 s there and stops. Without the file, or with one the player
-can't play, the run goes on silent. The system menu's Exit leaves at once, while loading or during
-the run, and a run that does not finish writes nothing.
+`music.qoa` beside `main.elf` (above, "The music"), starts just before the first frame and loops;
+nothing touches it while the frames are timed. After the last frame the app writes the results and
+shows them until a key, and the music fades out over 3 s there and stops. Without the file, with
+one the player can't play, or with a path too long to hold (over 159 characters, which PicoDeck's
+127-character app directories never reach), the run goes on silent. The system menu's Exit leaves
+at once, while loading or during the run, and a run that does not finish writes nothing.
 
 | File | What it does |
 |---|---|
@@ -188,7 +189,8 @@ run. Any `dev.json` at all marks the results `"dev": true`. A `first_frame` past
 starts at 0. The app logs what it read (`MEANDER dev.json: ...`).
 
 The app logs `MEANDER loaded in N ms ...` (with the firmware, clock and PSRAM figures) and then
-`MEANDER music: PATH, playing` (or `not playing`) before the first frame, `MEANDER end: N frames
+`MEANDER music: PATH, playing` (or `not playing`, or `MEANDER music: its path is over 159
+characters, not playing`) before the first frame, `MEANDER end: N frames
 ...` after the last, then `MEANDER hold: frame N, until a key` when it holds, and `MEANDER music:
 faded out` when the fade on the results screen ends. On the device a native app's log line has no
 `[APP]` prefix.

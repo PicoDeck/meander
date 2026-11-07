@@ -64,6 +64,14 @@ void dev_parse(const char *json, dev_opts_t *dev) {
   json_string(json, "music", dev->music, sizeof dev->music);
 }
 
+bool dev_music_path(const dev_opts_t *dev, const char *app_dir, char out[DEV_MUSIC_PATH_MAX]) {
+  const int n = dev->music[0] ? snprintf(out, DEV_MUSIC_PATH_MAX, "%s", dev->music)
+                              : snprintf(out, DEV_MUSIC_PATH_MAX, "%s/music.qoa", app_dir);
+  if (n >= 0 && n < DEV_MUSIC_PATH_MAX) return true;
+  out[0] = '\0';
+  return false;
+}
+
 void dev_load(const PicoCalcAPI *api, const char *app_id, dev_opts_t *dev) {
   char path[128], json[1024];
   memset(dev, 0, sizeof *dev);

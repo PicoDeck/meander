@@ -1,5 +1,5 @@
 // Host tests for what the app reads before the run, run by `make test-host`: dev.json's parser
-// (src/dev.c) and world_load (src/world.c), over a fake API. The fake holds one file in memory,
+// and the track's path (src/dev.c), and world_load (src/world.c), over a fake API. The fake holds one file in memory,
 // takes PSRAM from malloc, and counts what is held: qmiAlloc blocks, open files and meshes, so
 // every refused file can be checked to leave nothing behind. Its renderer only counts too.
 //
@@ -669,6 +669,43 @@ static void test_dev_load(void) {
   CHECK_U(d.frames_limit, 0);
 }
 
+// The track's path: dev.json's music, or the app's own music.qoa. Up to the limit it is the path
+// as given; one character over, it is refused (out empty), never cut short to another file's.
+static void test_music_path(void) {
+  dev_opts_t d;
+  memset(&d, 0, sizeof d);
+  char out[DEV_MUSIC_PATH_MAX];
+  CHECK(dev_music_path(&d, "/apps/meander", out));
+  CHECK_STR(out, "/apps/meander/music.qoa");
+
+  snprintf(d.music, sizeof d.music, "/data/net.picodeck.meander/tone.qoa");
+  CHECK(dev_music_path(&d, "/apps/meander", out));
+  CHECK_STR(out, "/data/net.picodeck.meander/tone.qoa");
+
+  memset(d.music, 'm', sizeof d.music - 1);  // the longest dev_parse keeps: 127 chars
+  d.music[sizeof d.music - 1] = '\0';
+  CHECK(dev_music_path(&d, "/apps/meander", out));
+  CHECK_STR(out, d.music);
+
+  // At the limit: a 149-char app directory makes the longest path that fits, 159 chars.
+  memset(&d, 0, sizeof d);
+  char dir[200], want[sizeof dir + 16];
+  memset(dir, 'a', sizeof dir);
+  dir[0] = '/';
+  dir[149] = '\0';
+  snprintf(want, sizeof want, "%s/music.qoa", dir);
+  CHECK_U(strlen(want), DEV_MUSIC_PATH_MAX - 1);
+  CHECK(dev_music_path(&d, dir, out));
+  CHECK_STR(out, want);
+
+  // One over: refused, with nothing in out.
+  dir[149] = 'a';
+  dir[150] = '\0';
+  memset(out, 'x', sizeof out);
+  CHECK(!dev_music_path(&d, dir, out));
+  CHECK_STR(out, "");
+}
+
 int main(int argc, char **argv) {
   test_world_loads();
   test_world_missing();
@@ -685,6 +722,7 @@ int main(int argc, char **argv) {
   test_dev_fields();
   test_dev_malformed();
   test_dev_load();
+  test_music_path();
   printf("test_load: %d checks, %d failed\n", s_checks, s_failed);
   return s_failed ? 1 : 0;
 }

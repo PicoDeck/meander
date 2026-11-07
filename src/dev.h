@@ -24,3 +24,12 @@ void dev_parse(const char *json, dev_opts_t *dev);
 // The defaults, then /data/<app_id>/dev.json's first 1 KB through dev_parse when the file is
 // there, logged as "MEANDER dev.json: ...".
 void dev_load(const PicoCalcAPI *api, const char *app_id, dev_opts_t *dev);
+
+// The longest path of the track the run plays, its NUL included.
+#define DEV_MUSIC_PATH_MAX 160
+
+// The track the run plays, into out: dev.json's music when it names one, else music.qoa in
+// app_dir. False, with out empty, when that path does not fit: cut short, it could name another
+// file. (On PicoDeck it always fits: app directories are at most 127 characters, and so is
+// dev.json's music.)
+bool dev_music_path(const dev_opts_t *dev, const char *app_dir, char out[DEV_MUSIC_PATH_MAX]);

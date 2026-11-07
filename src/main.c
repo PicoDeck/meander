@@ -113,13 +113,13 @@ static void play(const PicoCalcAPI *api, pc3d_t g, const world_t *w, const dev_o
 
   // The music, last before the clock starts, and nothing touches it until the results: the
   // app's own track, or dev.json's in its place. A music run is one whose track played from
-  // before the first frame to after the last.
-  char track[160];
-  if (dev->music[0])
-    snprintf(track, sizeof track, "%s", dev->music);
+  // before the first frame to after the last. A path too long to hold is not played at all.
+  char track[DEV_MUSIC_PATH_MAX];
+  pcfileplayer_t music = NULL;
+  if (dev_music_path(dev, app_dir, track))
+    music = music_start(api, track);
   else
-    snprintf(track, sizeof track, "%s/music.qoa", app_dir);
-  pcfileplayer_t music = music_start(api, track);
+    api->sys->log("MEANDER music: its path is over %u characters, not playing", (unsigned)(DEV_MUSIC_PATH_MAX - 1));
   const bool music_first = music_playing(api, music);
 
   const uint32_t start_ms = api->sys->getTimeMs();
