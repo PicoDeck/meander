@@ -14,6 +14,7 @@ from terrain import CELL, river_x, sample
 
 FRAMES = 1800
 SEGMENT_FRAMES = 15
+SCREEN = 320  # pixels, square
 FOV_Y = math.radians(64.0)
 FOCAL = 160.0 / math.tan(FOV_Y / 2)
 
@@ -86,6 +87,57 @@ def camera_axes(yaw, pitch):
     zero = np.zeros_like(cy)
     return (np.column_stack((cy, zero, -sy)), np.column_stack((sy * sp, cp, cy * sp)),
             np.column_stack((sy * cp, -sp, cy * cp)))
+
+
+def frame_axes(frame):
+    """One frame record's camera (worldfile.FRAME_DT, as the app reads it): eye, right, up, back."""
+    right, up, back = camera_axes(np.array([float(frame["yaw"])]), np.array([float(frame["pitch"])]))
+    return np.asarray(frame["eye"], dtype=float), right[0], up[0], back[0]
+
+
+def pixel_rays(frame, sx, sy):
+    """Directions from the eye through screen points (sx, sy), at depth 1."""
+    _, right, up, back = frame_axes(frame)
+    return (-back + right * ((np.asarray(sx) - SCREEN / 2) / FOCAL)[..., None]
+            + up * ((SCREEN / 2 - np.asarray(sy)) / FOCAL)[..., None])
+
+
+def _clip_convex(poly, planes):
+    """Sutherland-Hodgman: what of a convex polygon lies where every plane(p) >= 0."""
+    for plane in planes:
+        out = []
+        for i in range(len(poly)):
+            a, b = poly[i], poly[(i + 1) % len(poly)]
+            fa, fb = plane(a), plane(b)
+            if fa >= 0:
+                out.append(a)
+            if (fa >= 0) != (fb >= 0):
+                out.append(a + (b - a) * (fa / (fa - fb)))
+        poly = out
+        if len(poly) < 3:
+            return []
+    return poly
+
+
+def screen_extent(frame, tris, znear):
+    """The screen y extent (top, bottom) of triangles (t x 3 x 3, API space) seen from one frame: each
+    cut at the near plane and the view's four sides, then projected. None when none is on screen."""
+    eye, right, up, back = frame_axes(frame)
+    d = np.asarray(tris, dtype=float) - eye
+    v = np.stack((d @ right, d @ up, -(d @ back)), axis=-1)
+    k = (SCREEN / 2) / FOCAL
+    planes = (lambda p: p[..., 2] - znear, lambda p: k * p[..., 2] - p[..., 0], lambda p: k * p[..., 2] + p[..., 0],
+              lambda p: k * p[..., 2] - p[..., 1], lambda p: k * p[..., 2] + p[..., 1])
+    inside = np.stack([plane(v) >= 0 for plane in planes])  # planes x t x 3
+    beyond = (~inside).all(axis=2).any(axis=0)
+    whole = inside.all(axis=(0, 2))
+    ys = [SCREEN / 2 - FOCAL * v[whole, :, 1].ravel() / v[whole, :, 2].ravel()]
+    for tri in v[~beyond & ~whole]:
+        poly = _clip_convex(list(tri), planes)
+        if poly:
+            ys.append(np.array([SCREEN / 2 - FOCAL * p[1] / p[2] for p in poly]))
+    ys = np.concatenate(ys)
+    return (float(ys.min()), float(ys.max())) if len(ys) else None
 
 
 def build_path(terrain):

@@ -90,6 +90,10 @@ static void play(const PicoCalcAPI *api, pc3d_t g, const world_t *w, const dev_o
   }
   api->sys->log("MEANDER end: %d frames from %d in %u ms", count, first,
                 (unsigned)(api->sys->getTimeMs() - start_ms));
+  if (dev->hold) {  // dev only: the last frame, presented, stays up to be looked at; the timing is over
+    api->sys->log("MEANDER hold: frame %d, until a key", first + count - 1);
+    screen_wait_key(api);
+  }
 
   results_t res;
   memset(&res, 0, sizeof res);

@@ -11,13 +11,14 @@ typedef struct {
   int first_frame;   // where the run starts
   int frames_limit;  // how many frames it plays; 0 for all to the end
   bool fail_write;   // test hook: results_write fails as a full card would
+  bool hold;         // the last frame stays on screen until a key, before the results
   char music[128];   // a music file in place of the app's own
 } dev_opts_t;
 
 // The fields of json (NUL-terminated) over what dev holds: first_frame a non-negative integer
-// of up to 9 digits, frames_limit a positive one, fail_write true or false, music a string
-// with no escapes that fits. Anything else leaves its field as it was, and present is not
-// touched. Not a JSON parser: enough for one flat object of those.
+// of up to 9 digits, frames_limit a positive one, fail_write and hold true or false, music a
+// string with no escapes that fits. Anything else leaves its field as it was, and present is
+// not touched. Not a JSON parser: enough for one flat object of those.
 void dev_parse(const char *json, dev_opts_t *dev);
 
 // The defaults, then /data/<app_id>/dev.json's first 1 KB through dev_parse when the file is

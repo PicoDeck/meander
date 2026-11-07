@@ -89,7 +89,9 @@ sync-sdk:
 	mkdir -p sdk/native
 	cp $(addprefix $(PICODECK)/sdk/native/,$(SDK_FILES)) sdk/native/
 
-# data/world.bin through the firmware's real renderer on the host: fails on a hole or an overflow.
+# data/world.bin through the firmware's real renderer on the host, loaded and drawn by the app's
+# own world_load and run_frame: fails on an overflow, a hole, or a reflection showing where it
+# must not. (-Isrc -Isdk/native first: "os.h" is the SDK's, not the firmware's.)
 check-render:
 ifeq ($(wildcard $(PICODECK)/src/os/gfx3d.c),)
 	@echo "check-render: skipped, no PicoDeck checkout at '$(PICODECK)' (set PICODECK)"
@@ -97,8 +99,9 @@ else
 	@test -f data/world.bin || { echo "check-render: no data/world.bin, run make world"; exit 1; }
 	@mkdir -p build/hostcheck
 	$(HOSTCC) -O2 -std=gnu11 -Wall -Wextra -ffp-contract=off -DGFX3D_MALLOC=malloc -DGFX3D_FREE=free \
-		-I$(PICODECK)/src/os -I$(PICODECK)/src/drivers \
-		tools/hostcheck/check.c $(PICODECK)/src/os/gfx3d.c -lm -o build/hostcheck/check
+		-Isrc -Isdk/native -I$(PICODECK)/src/os -I$(PICODECK)/src/drivers \
+		tools/hostcheck/check.c src/world.c src/run.c src/stats.c $(PICODECK)/src/os/gfx3d.c -lm \
+		-o build/hostcheck/check
 	build/hostcheck/check data/world.bin
 endif
 

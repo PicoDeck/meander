@@ -8,15 +8,20 @@ header, 104 B:
     frames); then (u32 count, u32 byte offset) for each of the eleven sections below, in order.
 
 frames[]     28 B  f32 eye[3], yaw, pitch; u16 segment; u8 section; u8 pad;
-                   i16 water_row0, water_row1 (row0 > row1: no reflection this frame)
+                   i16 water_row0, water_row1: the screen rows, inclusive, that the frame's near
+                   water touches when the frame reflects; row0 > row1 (1, 0): it does not reflect
 sections[]   24 B  char name[16], NUL padded; u32 first_frame, last_frame
 segments[]   16 B  u32 draw_first, draw_count, mirror_first, mirror_count
 drawlist[]    6 B  u16 mesh (0xFFFF none); u16 batch (0xFFFF none); u16 sprite_count, the first
                    N of the batch to draw
-mirrorlist[]  6 B  as drawlist[]
+mirrorlist[]  6 B  as drawlist[]: what a reflecting frame of the segment draws reflected. Land and
+                   skirt meshes of the draw list with a point above 5 m (visibility.MIRROR_MIN_HEIGHT),
+                   and its tree batches at the same counts, whose reflection can reach the water rows
 meshes[]      var  in id order: u32 nverts, ntris; f32 bias (drawMesh's, per mesh); u8 kind (0
-                   land, 1 skirt, 2 water), u8 level; u16 pad; then pc3d_mesh_desc_t's arrays:
-                   f32 xyz[3n], uv[2n]; u16 color[n], idx[3t]; u8 tex[t], flags[t]; pad to 4
+                   land, 1 skirt, 2 water), u8 level (a chunk's level of detail; for water, 0 is the
+                   near strip and 1, 2 ribbons); u16 pad; then pc3d_mesh_desc_t's arrays:
+                   f32 xyz[3n], uv[2n]; u16 color[n], idx[3t]; u8 tex[t], flags[t]; pad to 4.
+                   No mesh is flagged PC3D_TM_BLEND here: the loader makes near water's twin
 batches[]     8 B  u32 first (index into sprites[]), u32 count
 sprites[]    20 B  pc3d_sprite_t: f32 x, y, z, size; u32 slot
 textures[]    var  in slot order: u8 lg_w, lg_h, nmips, pad; u16 pixels, mips tightly packed as
@@ -28,8 +33,8 @@ globals       32 B one record: i32 sky_tex, sky_horizon_row; f32 fog_near, fog_f
 Drawing it with the C API (sdk/native/os.h), in this order:
   Once, at load:
     g = create(6000): the capacity is records (triangles and sprites) per scene, and the plan fixes
-        6000. A frame here needs at most about 3,050 (tools/hostcheck prints the figure). A
-        reflecting frame (Task 12) is two scenes, each with its own begin and its own records.
+        6000. A scene here needs at most about 2,900 (tools/hostcheck prints the figure for each
+        kind). A reflecting frame is two scenes, each with its own begin and its own records.
     setProjection(g, fov_y, znear, zfar). Without it the context keeps its 60 degree default.
     setFog(g, true, fog_near, fog_far, fog_colour); setSpriteFog(g, true).
     texAdd(g, lg_w, lg_h, nmips, pixels) for each texture in file order: the slot it returns is its
@@ -38,15 +43,32 @@ Drawing it with the C API (sdk/native/os.h), in this order:
     setSkyImage(g, sky_tex, sky_horizon_row), only now: it refuses a slot texAdd has not given yet.
     meshNew(&desc) for each mesh, its id being its index here. meshNew copies the arrays, so the
         bytes it read from can go; the mesh itself must outlive every scene that draws it, so keep
-        them all for the whole run.
+        them all for the whole run. For near water (kind 2, level 0), meshNew a second time with
+        every flag ORed with PC3D_TM_BLEND: its blended twin, drawn in its place when a frame
+        reflects. Only near water is blended: it is painted behind everything (its bias) over land
+        cut at the waterline, so in a reflecting frame only the reflection lies under it. Ribbons
+        sort among coarse land that lies at the water's level under them, and stay opaque.
   Per frame:
     setCamera(g, eye, yaw, pitch, 0)
-    begin(g, false, 0): no clear, as the sky image fills the whole view.
+    texScroll(g, water's texture slot, 0, (frame % 250) * 0.004): the water moves 0.004 repeats
+        along v a frame, a function of the frame number (texScroll takes an offset, not a step).
+    If the frame reflects (water_row0 <= water_row1), first the reflection, in the water rows only:
+        display setClipRect(0, water_row0, width, water_row1 - water_row0 + 1)
+        setSkyRows(g, water_row0, water_row1); setMirror(g, true, 0): the water's plane is y 0
+        begin(g, false, 0); the segment's mirrorlist, drawn as below; end(g)
+        setMirror(g, false, 0); the clip rect back to the whole screen
+        setSkyRows(g, 0, water_row0 - 1): the sky above the water only, so the reflection stays
+    else setSkyRows(g, 0, 32767): the whole view.
+    begin(g, false, 0): no clear, as the sky image (and the reflection) fills the whole view.
     for each entry of the frame's segment's drawlist, in order:
         mesh != 0xFFFF: drawMesh(g, mesh, NULL, origin, 1.0f, the mesh's bias), origin being a
-            real float[3] of zeros (rot may be NULL, pos may not)
+            real float[3] of zeros (rot may be NULL, pos may not); near water's blended twin in
+            its place when the frame reflects
         batch != 0xFFFF: drawSprites(g, &sprites[batch.first], sprite_count, 0)
     end(g)
+  A frame reflects when some of its near water can be seen, in a segment whose camera stays below
+  28 m (visibility.py says why). Its rows cover all of that near water on screen, hidden or not, so
+  blended water always lies over the reflection; tools/hostcheck checks it through the renderer.
 
 Coordinates are the C API's: right-handed, y up, the camera looks along -z at yaw 0. The river
 valley runs towards -z; the design's "z" (a stop at z = 205) is world z = -205. Colours are

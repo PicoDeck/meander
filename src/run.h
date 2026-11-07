@@ -17,9 +17,15 @@
 #define RUN_FRAME_SLOW_US 2000000u
 #define RUN_POLL_SLOW_US 500000u
 
+// The water moves along v by this many texture repeats a frame (texScroll's offset is
+// frame * this, taken in whole cycles of RUN_WATER_PERIOD frames so the float stays small).
+#define RUN_WATER_V_PER_FRAME 0.004f
+#define RUN_WATER_PERIOD 250  // frames to a whole repeat at that speed
+
 typedef struct {
   uint32_t first, last;          // the run's frames in this section; first > last: none
-  uint64_t tris, sprites, pixels;  // getStats' drawn, sprites and pixels over those frames
+  uint64_t tris, sprites, pixels;  // getStats' drawn, sprites and pixels over those frames, both
+                                   // scenes of a reflecting frame
   uint32_t crc_first, crc_last;  // crc32_fb of the back buffer at first and at last
 } run_section_t;
 
@@ -29,7 +35,9 @@ typedef struct {
   const world_t *world;
   uint32_t *times_us;  // the caller's, room for count: times_us[i] is frame first + i
 
-  // The current frame's stages, in microseconds (sys->getTimeUs).
+  // The current frame's, both scenes of a reflecting frame added up: getStats' figures, and
+  // the stages in microseconds (sys->getTimeUs).
+  pc3d_stats_t stats;
   uint32_t geometry_us;  // the camera and every draw call: transform, cull, fog, file
   uint32_t raster_us;    // end: the sky, then the scene painted far to near
   uint32_t present_us;   // the time display->flush blocks: about 0 on the device, where the
@@ -45,8 +53,11 @@ typedef struct {
 } run_t;
 
 // Draws frame `frame` into the back buffer, and nothing else: the camera from the frame
-// record, its segment's draw list, the sprite batches. (A reflecting frame's mirror pass
-// comes first; no frame reflects yet.)
+// record, the water's scroll, then its segment's draw list with its sprite batches. A frame
+// that reflects (its water rows not empty) is two scenes: first the mirror list reflected in
+// the water's plane, clipped to the water rows over the reflected sky; then the draw list with
+// the sky above the water rows only and the near water's blended twins over the reflection.
+// Leaves the clip rect at the full screen and the mirror off, and r->stats the frame's records.
 void run_frame(run_t *r, int frame);
 
 // Draws frame `frame` untimed and unpresented, before the run, so that the renderer makes

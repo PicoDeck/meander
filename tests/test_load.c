@@ -57,6 +57,7 @@ static struct {
   int live_blocks, allocs, fail_alloc_at;  // qmiAlloc: blocks held, calls, the call made to fail
   int live_files;
   int live_meshes, mesh_calls, fail_mesh_at;
+  uint8_t mesh_flags[4];  // each meshNew call's first triangle's flags, in call order
   int textures, images;
   int progress_calls, cancel_at, last_pct;  // the progress callback
   world_t *loading;
@@ -151,6 +152,7 @@ static bool g_sky(pc3d_t g, int slot, int row) {
 
 static pc3dmesh_t g_mesh_new(const pc3d_mesh_desc_t *d) {
   if (++F.mesh_calls == F.fail_mesh_at) return NULL;
+  if (F.mesh_calls <= (int)sizeof F.mesh_flags) F.mesh_flags[F.mesh_calls - 1] = d->flags ? d->flags[0] : 0;
   for (int i = 0; i < 3 * d->ntris; i++)
     if (d->idx[i] >= d->nverts) return NULL;
   F.live_meshes++;
@@ -200,7 +202,7 @@ typedef struct {
   uint8_t b[2048];
   size_t n;
   // Where the tests change it.
-  size_t version, draw0_mesh, mesh0_nverts, section1_first, frame3_section;
+  size_t version, draw0_mesh, mesh0_nverts, mesh0_kind, section1_first, frame3_section;
 } world_file_t;
 
 static void put(world_file_t *t, const void *p, size_t n) {
@@ -256,6 +258,7 @@ static void make_world(world_file_t *t) {
   off[4] = (uint32_t)t->n;  // mirrorlist: empty
   off[5] = (uint32_t)t->n;  // meshes: one triangle
   t->mesh0_nverts = t->n;
+  t->mesh0_kind = t->n + 12;
   u32(t, 3), u32(t, 1), f32(t, 0.5f), u8(t, 0), u8(t, 0), u16(t, 0);
   const float xyz[9] = {0, 0, -5, 1, 0, -5, 0, 1, -5}, uv[6] = {0, 0, 1, 0, 0, 1};
   put(t, xyz, sizeof xyz);
@@ -338,6 +341,9 @@ static void test_world_loads(void) {
   CHECK_U(w.frames[3].section, 1);
   CHECK_U(F.last_pct, 100);
   CHECK_U(F.live_meshes, 1);
+  CHECK(w.blend[0] == NULL);  // land: no twin
+  CHECK_U(w.water_tex, -1);
+  CHECK_U(w.mesh_bytes, 22 * 3 + 8 * 1);
   CHECK_U(F.live_files, 0);
   CHECK_U(F.live_blocks, 3);  // the lists, the sprites, the mesh table
   s_full_allocs = F.allocs;
@@ -431,6 +437,43 @@ static void test_world_mesh_refused(void) {
   NOTHING_HELD("a refused mesh");
 }
 
+// Near water is made twice: as the file has it, then with every triangle blended, for the
+// frames that reflect; its texture is the one that scrolls. Both go at world_free, and a
+// refused twin leaves nothing. Other water (ribbons) is made once, and its texture scrolls too.
+static void test_world_water_twin(void) {
+  world_file_t t;
+  make_world(&t);
+  t.b[t.mesh0_kind] = WORLD_MESH_WATER;
+  t.b[t.mesh0_kind + 1] = WORLD_NEAR_WATER_LEVEL + 1;  // a ribbon
+  world_t w;
+  CHECK(load(&t, t.n, &w));
+  CHECK_U(F.mesh_calls, 1);
+  CHECK(w.blend[0] == NULL);
+  CHECK_U(w.water_tex, 0);
+  world_free(&k_api, &w);
+  NOTHING_HELD("world_free of a world with a ribbon");
+
+  t.b[t.mesh0_kind + 1] = WORLD_NEAR_WATER_LEVEL;
+  CHECK(load(&t, t.n, &w));
+  CHECK_U(F.mesh_calls, 2);
+  CHECK_U(F.live_meshes, 2);
+  CHECK(w.meshes[0] != NULL && w.blend[0] != NULL && w.blend[0] != w.meshes[0]);
+  CHECK_U(F.mesh_flags[0], 0);              // as the file has it
+  CHECK_U(F.mesh_flags[1], PC3D_TM_BLEND);  // the twin
+  CHECK_U(w.water_tex, 0);
+  CHECK_U(w.mesh_bytes, 2 * (22 * 3 + 8 * 1));
+  world_free(&k_api, &w);
+  NOTHING_HELD("world_free of a world with water");
+
+  fake_reset(t.b, t.n, WORLD_PATH);
+  F.loading = &w;
+  F.fail_mesh_at = 2;
+  CHECK(!world_load(&k_api, (pc3d_t)&F, WORLD_PATH, &w, on_progress));
+  CHECK_U(w.err, WORLD_REFUSED);
+  CHECK_STR(w.why, "mesh 0, blended");
+  NOTHING_HELD("a refused twin");
+}
+
 // Each qmiAlloc failing in turn: refused for memory, nothing held.
 static void test_world_out_of_memory(void) {
   world_file_t t;
@@ -482,7 +525,11 @@ static void test_real_world(const char *path) {
   world_t w;
   F.loading = &w;
   CHECK(world_load(&k_api, (pc3d_t)&F, WORLD_PATH, &w, on_progress));
-  CHECK_U(F.live_meshes, w.nmeshes);
+  uint32_t twins = 0;
+  for (uint32_t i = 0; i < w.nmeshes; i++) twins += w.blend[i] != NULL;
+  CHECK(twins > 0);  // the near water's
+  CHECK(w.water_tex >= 0);
+  CHECK_U(F.live_meshes, w.nmeshes + twins);
   CHECK_U(F.last_pct, 100);
   CHECK(w.nsections >= 1 && w.nsections <= WORLD_MAX_SECTIONS);
   world_free(&k_api, &w);
@@ -505,20 +552,24 @@ static dev_opts_t parsed(const char *text) {
 }
 
 static bool all_defaults(const dev_opts_t *d) {
-  return !d->present && d->first_frame == 0 && d->frames_limit == 0 && !d->fail_write && d->music[0] == '\0';
+  return !d->present && d->first_frame == 0 && d->frames_limit == 0 && !d->fail_write && !d->hold &&
+         d->music[0] == '\0';
 }
 
 static void test_dev_fields(void) {
-  dev_opts_t d = parsed("{\"first_frame\": 230, \"frames_limit\": 20, \"fail_write\": true, \"music\": \"/m.qoa\"}");
+  dev_opts_t d = parsed(
+      "{\"first_frame\": 230, \"frames_limit\": 20, \"fail_write\": true, \"hold\": true, \"music\": \"/m.qoa\"}");
   CHECK_U(d.first_frame, 230);
   CHECK_U(d.frames_limit, 20);
   CHECK(d.fail_write);
+  CHECK(d.hold);
   CHECK_STR(d.music, "/m.qoa");
   CHECK(!d.present);  // the file's presence is dev_load's to say
 
-  d = parsed("{\"first_frame\":999999999,\"fail_write\":false}");  // nine digits: the most
+  d = parsed("{\"first_frame\":999999999,\"fail_write\":false,\"hold\":false}");  // nine digits: the most
   CHECK_U(d.first_frame, 999999999);
   CHECK(!d.fail_write);
+  CHECK(!d.hold);
 
   char text[200], music[128];
   memset(music, 'm', 127);
@@ -553,6 +604,9 @@ static void test_dev_malformed(void) {
       "{\"fail_write\": 1}",
       "{\"fail_write\": \"true\"}",
       "{\"fail_write\": tru",
+      "{\"hold\": 1}",
+      "{\"hold\": \"true\"}",
+      "{\"HOLD\": true}",
       "{\"music\": \"abc",
       "{\"music\": abc}",
       "{\"music\": \"a\\\"b\"}",
@@ -565,8 +619,8 @@ static void test_dev_malformed(void) {
     s_checks++;
     if (!all_defaults(&d)) {
       s_failed++;
-      printf("%s:%d: case %zu changed a field: first %d limit %d fail %d music \"%s\"\n", __FILE__, __LINE__,
-             i, d.first_frame, d.frames_limit, (int)d.fail_write, d.music);
+      printf("%s:%d: case %zu changed a field: first %d limit %d fail %d hold %d music \"%s\"\n", __FILE__,
+             __LINE__, i, d.first_frame, d.frames_limit, (int)d.fail_write, (int)d.hold, d.music);
     }
   }
 
@@ -624,6 +678,7 @@ int main(int argc, char **argv) {
   test_world_oversize_mesh();
   test_world_sections_in_order();
   test_world_mesh_refused();
+  test_world_water_twin();
   test_world_out_of_memory();
   test_world_cancelled();
   if (argc > 1) test_real_world(argv[1]);

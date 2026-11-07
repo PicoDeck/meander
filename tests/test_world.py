@@ -28,6 +28,7 @@ MAX_VISIBLE_TRIS = 4000
 NEAREST_SPRITE_DEPTH = 1.6  # the storyboard scatters no prop nearer and draws none at a lesser depth
 MAX_HOLE_PIXELS = 0
 MAX_TREES, MAX_TUFTS, MAX_FLOWERS = 320, 420, 1100
+SCREEN = 320
 SECTIONS = [
     ("overlook", 0, 239), ("descent", 240, 509), ("river", 510, 929),
     ("pines", 930, 1199), ("meadow", 1200, 1499), ("flowers", 1500, 1799),
@@ -180,6 +181,94 @@ def budget_rows(world):
             spr.append(sum(int(e["count"]) for e in entries if e["batch"] != NONE))
         rows.append((name, max(tris), sum(tris) / len(tris), max(spr), sum(spr) / len(spr)))
     return rows
+
+
+def reflects(frame):
+    return int(frame["water_row0"]) <= int(frame["water_row1"])
+
+
+def view_coords(frame, points):
+    """Right, up and depth of world points in the frame's view."""
+    right, up, back = camera_axes(float(frame["yaw"]), float(frame["pitch"]))
+    d = np.asarray(points, dtype=float) - np.asarray(frame["eye"], dtype=float)
+    return np.column_stack((d @ right, d @ up, -(d @ back)))
+
+
+def clip_convex(poly, planes):
+    """Sutherland-Hodgman: what of a convex polygon (view-space points) lies where every plane(p) >= 0."""
+    for plane in planes:
+        out = []
+        for i in range(len(poly)):
+            a, b = poly[i], poly[(i + 1) % len(poly)]
+            fa, fb = plane(a), plane(b)
+            if fa >= 0:
+                out.append(a)
+            if (fa >= 0) != (fb >= 0):
+                out.append(a + (b - a) * (fa / (fa - fb)))
+        poly = out
+        if len(poly) < 3:
+            return []
+    return poly
+
+
+NEAR_WATER_LEVEL = 0  # the water that reflects: the near strip (worldfile.py)
+
+
+def near_water(world, frame):
+    """The near-water meshes the frame's segment draws."""
+    return [world.meshes[int(e["mesh"])] for e in world.segment_entries(int(frame["segment"]))
+            if e["mesh"] != NONE and world.meshes[int(e["mesh"])].kind == MESH_WATER
+            and world.meshes[int(e["mesh"])].level == NEAR_WATER_LEVEL]
+
+
+def water_extent(world, frame_no):
+    """The screen y extent (top, bottom) of the near water the frame's segment draws, each triangle cut
+    at the near plane and the view's four sides and then projected; None when none of it is on screen."""
+    f = world.frames[frame_no]
+    k = 160.0 / FOCAL
+    zn = world.globals.znear
+    planes = (lambda p: p[..., 2] - zn, lambda p: k * p[..., 2] - p[..., 0], lambda p: k * p[..., 2] + p[..., 0],
+              lambda p: k * p[..., 2] - p[..., 1], lambda p: k * p[..., 2] + p[..., 1])
+    top, bottom = math.inf, -math.inf
+    for m in near_water(world, f):
+        tris = view_coords(f, m.xyz)[m.idx]  # t x 3 x 3
+        beyond = np.zeros(len(tris), dtype=bool)
+        for pl in planes:
+            beyond |= (pl(tris) < 0).all(axis=1)
+        for tri in tris[~beyond]:
+            poly = clip_convex(list(tri), planes)
+            if poly:
+                sy = [160.0 - FOCAL * p[1] / p[2] for p in poly]
+                top, bottom = min(top, *sy), max(bottom, *sy)
+    return None if top > bottom else (top, bottom)
+
+
+def near_water_seen(world, terrain, frame_no, n=10, steps=96):
+    """Whether any of the frame's near water can be seen, by this file's own reckoning: points spread
+    over each near-water triangle where the river is (land below the water there), on screen, and not
+    one sample of the height map between a point and the eye above the line between them."""
+    f = world.frames[frame_no]
+    eye = np.asarray(f["eye"], dtype=float)
+    u, v = np.meshgrid((np.arange(n) + 0.5) / n, (np.arange(n) + 0.5) / n)
+    inside = (u + v) < 1
+    u, v = u[inside], v[inside]
+    s = np.arange(1, steps) / steps
+    for m in near_water(world, f):
+        a, b, c = (m.xyz[m.idx[:, k]].astype(float) for k in range(3))
+        pts = (a[:, None] + (b - a)[:, None] * u[None, :, None] + (c - a)[:, None] * v[None, :, None]).reshape(-1, 3)
+        sx, sy, depth = project(f, pts)
+        on = ((depth > world.globals.znear) & (sx >= 0) & (sx < SCREEN) & (sy >= 0) & (sy < SCREEN)
+              & (terrain.height_at(pts[:, 0], -pts[:, 2]) < 0.0))
+        q = eye + (pts[on] - eye)[:, None, :] * s[None, :, None]
+        h = terrain.height_at(q[..., 0].ravel(), -q[..., 2].ravel()).reshape(q.shape[:2])
+        if len(q) and not (h > q[..., 1]).any(axis=1).all():
+            return True
+    return False
+
+
+@pytest.fixture(scope="session")
+def water_extents(world):
+    return [water_extent(world, i) for i in range(len(world.frames))]
 
 
 def sprite_counts(world, seg):
@@ -367,11 +456,8 @@ def test_camera_moves_smoothly_and_settles(world):
     assert np.linalg.norm(eye[-1] - eye[1700]) > 0.05, "the last frames don't move past stop 6"
 
 
-def test_no_reflection_baked_yet(world):
-    f = world.frames
-    assert (f["water_row0"] > f["water_row1"]).all()
-    assert len(world.mirrorlist) == 0
-    assert (world.segments["mirror_count"] == 0).all()
+def test_no_mesh_is_blended_in_the_file(world):
+    """Water is opaque in the file: the app makes each water mesh's blended twin at load."""
     for m in world.meshes:
         assert not (m.flags & PC3D_TM_BLEND).any()
 
@@ -552,3 +638,114 @@ def test_every_image_is_keyed(world):
 def test_sections_align_for_the_app(world):
     for name, off in world.offsets.items():
         assert off % 4 == 0, name
+
+
+# ── Reflection ─────────────────────────────────────────────────────────────
+
+MIRROR_MIN_HEIGHT = 5.0  # metres: the mirror pass draws meshes with a point above this, and trees
+RIVER_SEGMENTS = range(510 // 15, 929 // 15 + 1)
+
+
+def test_mirror_list_is_tall_only(world):
+    """A segment's mirror list holds only land and skirt meshes with a point above 5 m, and tree
+    batches, each as the segment's draw list draws it (one level of detail, one thinning); and every
+    segment of the river mirrors both land and trees."""
+    for seg in range(len(world.segments)):
+        s = world.segments[seg]
+        first, count = int(s["mirror_first"]), int(s["mirror_count"])
+        drawn = {(int(e["mesh"]), int(e["batch"]), int(e["count"])) for e in world.segment_entries(seg)}
+        meshes = trees = 0
+        for e in world.mirrorlist[first:first + count]:
+            assert (int(e["mesh"]), int(e["batch"]), int(e["count"])) in drawn, f"segment {seg}: {e} is not drawn"
+            if e["mesh"] != NONE:
+                m = world.meshes[int(e["mesh"])]
+                assert m.kind in (MESH_LAND, MESH_SKIRT), f"segment {seg}: mesh {int(e['mesh'])} of kind {m.kind}"
+                assert float(m.xyz[:, 1].max()) > MIRROR_MIN_HEIGHT, f"segment {seg}: mesh {int(e['mesh'])} is low"
+                meshes += 1
+            if e["batch"] != NONE:
+                slots = world.batch_sprites(int(e["batch"]), int(e["count"]))["slot"]
+                assert np.isin(slots, list(PINE_SLOTS)).all(), f"segment {seg}: batch {int(e['batch'])} is not trees"
+                trees += 1
+        if seg in RIVER_SEGMENTS:
+            assert meshes > 0 and trees > 0, f"segment {seg} of the river mirrors {meshes} meshes, {trees} batches"
+
+
+def test_water_rows_cover_visible_water(world, water_extents):
+    """In a frame that reflects, every pixel row its near water covers (a pixel centre inside, as the
+    renderer fills) is in the frame's baked rows, and the rows hug that water to within a row: the
+    reflection is drawn wherever the blended water is, and only there."""
+    covered = 0
+    for frame, ext in enumerate(water_extents):
+        f = world.frames[frame]
+        if not reflects(f):
+            continue
+        r0, r1 = int(f["water_row0"]), int(f["water_row1"])
+        assert ext is not None, f"frame {frame} reflects, rows {r0}-{r1}, with no near water on screen"
+        top, bottom = ext
+        assert r0 >= math.floor(top) - 1 and r1 <= math.ceil(bottom), \
+            f"frame {frame}: rows {r0}-{r1} baked for water at y {top:.2f}-{bottom:.2f}"
+        first, last = max(0, math.ceil(top - 0.5)), min(SCREEN - 1, math.floor(bottom - 0.5))
+        if first > last:
+            continue  # a sliver between pixel centres draws nothing
+        covered += 1
+        assert r0 <= first and last <= r1, f"frame {frame}: water on rows {first}-{last}, baked {r0}-{r1}"
+    assert covered > 600, f"only {covered} frames reflect water that covers a pixel"
+
+
+def test_no_reflection_when_unneeded(world, terrain, water_extents):
+    """No frame in overlook's first half or in flowers reflects unless its near water is in view: on
+    screen, and some of it not behind the land, by this file's own reckoning (near_water_seen). That
+    reckoning sees the river at stop 3 and finds near water that is on screen but hidden. Every frame
+    of the river reflects, and a segment none of whose frames reflects lists nothing to mirror."""
+    for frame in [*range(0, 120), *range(1500, 1800)]:
+        if reflects(world.frames[frame]):
+            assert water_extents[frame] is not None and near_water_seen(world, terrain, frame), \
+                f"frame {frame} reflects with no near water in view"
+    assert near_water_seen(world, terrain, 720), "the reckoning cannot see the river at stop 3"
+    hidden = [i for i in range(1500, 1800, 30) if water_extents[i] is not None]
+    assert any(not near_water_seen(world, terrain, i) for i in hidden), \
+        "no frame's near water is on screen and hidden: what hides it goes untested"
+    for frame in range(510, 930):
+        assert reflects(world.frames[frame]), f"river frame {frame} does not reflect"
+    for seg in range(len(world.segments)):
+        frames = world.frames[seg * world.segment_frames:(seg + 1) * world.segment_frames]
+        if not any(reflects(f) for f in frames):
+            assert world.segments[seg]["mirror_count"] == 0, f"segment {seg} mirrors with no reflecting frame"
+
+
+def test_nothing_tall_left_out_of_the_reflection(world, terrain):
+    """Ground above 5 m whose reflection lands in a reflecting frame's water rows on screen lies in a
+    chunk the segment draws, and in its mirror list when that chunk is tall: so the mirror list's
+    culling can't cut a mountain out of the river. At each segment's first and last frames, over an
+    8 m grid of the map reflected in the water's plane."""
+    xs, zs = np.meshgrid(np.arange(-396.0, 400.0, 8.0), np.arange(-96.0, 700.0, 8.0))
+    gx, gz = xs.ravel(), zs.ravel()
+    gy = terrain.height_at(gx, gz)
+    keep = gy > MIRROR_MIN_HEIGHT
+    points = np.column_stack((gx[keep], gy[keep], -gz[keep]))
+    mirrored = points * np.array([1.0, -1.0, 1.0])
+    land = land_ids(world)
+    rects = {i: chunk_rect(world.meshes[i]) for i in land}
+    tall = {i: float(world.meshes[i].xyz[:, 1].max()) > MIRROR_MIN_HEIGHT for i in land}
+    checked = 0
+    for seg in range(len(world.segments)):
+        ids = [int(e["mesh"]) for e in world.segment_entries(seg) if e["mesh"] != NONE and int(e["mesh"]) in rects]
+        s = world.segments[seg]
+        listed = {int(e["mesh"]) for e in world.mirrorlist[int(s["mirror_first"]):int(s["mirror_first"]) + int(s["mirror_count"])]}
+        box = np.array([rects[i] for i in ids])
+        for frame in (seg * 15, seg * 15 + 14):
+            f = world.frames[frame]
+            if not reflects(f):
+                continue
+            sx, sy, depth = project(f, mirrored)
+            shown = ((depth > 1.0) & (sx >= 0) & (sx < SCREEN) & (sy >= int(f["water_row0"]))
+                     & (sy < int(f["water_row1"]) + 1))
+            p = points[shown]
+            inside = ((p[:, 0, None] >= box[:, 0] - 1e-3) & (p[:, 0, None] <= box[:, 1] + 1e-3)
+                      & (p[:, 2, None] >= box[:, 2] - 1e-3) & (p[:, 2, None] <= box[:, 3] + 1e-3))
+            assert inside.any(axis=1).all(), f"frame {frame}: {int((~inside.any(axis=1)).sum())} reflected points, no chunk"
+            owner = np.array(ids)[inside.argmax(axis=1)]
+            missing = [int(i) for i in owner if tall[int(i)] and int(i) not in listed]
+            assert not missing, f"frame {frame}: tall meshes {sorted(set(missing))} reflect but are not mirrored"
+            checked += len(p)
+    assert checked > 1000, f"only {checked} reflected points checked"

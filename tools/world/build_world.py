@@ -107,9 +107,26 @@ def bake(quiet=False):
         sprite_arrays.append(batches[k])
         first += len(batches[k])
 
-    drawlist, segments = [], []
-    cams = visibility.segment_cameras(path)
-    for seg, cam in zip(lists, cams):
+    frames = np.zeros(camera_path.FRAMES, dtype=worldfile.FRAME_DT)
+    frames["eye"] = np.column_stack((path["x"], path["y"], -path["z"]))
+    frames["yaw"] = path["yaw"]
+    frames["pitch"] = path["pitch"]
+    frames["segment"] = np.arange(camera_path.FRAMES) // camera_path.SEGMENT_FRAMES
+    for i, (_, first_frame, last_frame) in enumerate(camera_path.SECTIONS):
+        frames["section"][first_frame:last_frame + 1] = i
+    rows = visibility.reflecting_rows(frames, lists, terrain)
+    frames["water_row0"] = rows[:, 0]
+    frames["water_row1"] = rows[:, 1]
+
+    def tall(tag):
+        mid = mesh_ids.get(tag)
+        return mid is not None and float(mesh_data[mid].xyz[:, 1].max()) > visibility.MIRROR_MIN_HEIGHT
+
+    mirror_lists = visibility.bake_mirror(meshes, lists, batch_bounds, frames, rows, tall)
+    say(f"reflection: {time.time() - t0:.1f} s")
+
+    def entries_of(seg, cam):
+        """A list's draw entries, furthest first within each group: water, land and skirts, sprites."""
         entries = []
         for key in seg.water:
             entries.append((-1e9, _draw_order(cam, chunks.water_bounds(key)), mesh_ids[("w", key)], NONE, 0))
@@ -125,19 +142,15 @@ def bake(quiet=False):
         for k, count in seg.sprites:
             entries.append((1.0, _draw_order(cam, batch_bounds[k]), NONE, batch_ids[k], count))
         entries.sort(key=lambda e: e[:3])
-        segments.append((len(drawlist), len(entries), 0, 0))
-        drawlist.extend(e[2:] for e in entries)
+        return [e[2:] for e in entries]
 
-    frames = np.zeros(camera_path.FRAMES, dtype=worldfile.FRAME_DT)
-    frames["eye"] = np.column_stack((path["x"], path["y"], -path["z"]))
-    frames["yaw"] = path["yaw"]
-    frames["pitch"] = path["pitch"]
-    frames["segment"] = np.arange(camera_path.FRAMES) // camera_path.SEGMENT_FRAMES
-    for i, (_, first_frame, last_frame) in enumerate(camera_path.SECTIONS):
-        frames["section"][first_frame:last_frame + 1] = i
-    # No reflection yet: row0 > row1 means none. Task 12 fills these and the mirror list.
-    frames["water_row0"] = 1
-    frames["water_row1"] = 0
+    drawlist, mirrorlist, segments = [], [], []
+    cams = visibility.segment_cameras(path)
+    for seg, mirror, cam in zip(lists, mirror_lists, cams):
+        draw, mirrored = entries_of(seg, cam), entries_of(mirror, cam)
+        segments.append((len(drawlist), len(draw), len(mirrorlist), len(mirrored)))
+        drawlist.extend(draw)
+        mirrorlist.extend(mirrored)
 
     sections = np.zeros(len(camera_path.SECTIONS), dtype=worldfile.SECTION_DT)
     for i, (name, first_frame, last_frame) in enumerate(camera_path.SECTIONS):
@@ -149,7 +162,7 @@ def bake(quiet=False):
         "sections": (len(sections), sections.tobytes()),
         "segments": (len(segments), np.array(segments, dtype=worldfile.SEGMENT_DT).tobytes()),
         "drawlist": (len(drawlist), np.array(drawlist, dtype=worldfile.DRAW_DT).tobytes()),
-        "mirrorlist": (0, b""),
+        "mirrorlist": (len(mirrorlist), np.array(mirrorlist, dtype=worldfile.DRAW_DT).tobytes()),
         "meshes": (len(mesh_data), b"".join(_pack_mesh(m) for m in mesh_data)),
         "batches": (len(batch_table), np.array(batch_table, dtype=worldfile.BATCH_DT).tobytes()),
         "sprites": (first, b"".join(a.tobytes() for a in sprite_arrays)),
@@ -216,10 +229,12 @@ def main():
     if not args.quiet:
         world = worldfile.read_world(out)
         kinds = [sum(m.kind == k for m in world.meshes) for k in (worldfile.MESH_LAND, worldfile.MESH_SKIRT, worldfile.MESH_WATER)]
+        near = sum(m.kind == worldfile.MESH_WATER and m.level == chunks.WATER_NEAR for m in world.meshes)
+        reflecting = int((world.frames["water_row0"] <= world.frames["water_row1"]).sum())
         print(f"{out}: {len(blob)} bytes, {len(world.meshes)} meshes ({kinds[0]} land, {kinds[1]} skirts, "
-              f"{kinds[2]} water), largest {max(m.nverts for m in world.meshes)} vertices, "
+              f"{kinds[2]} water, {near} of it near), largest {max(m.nverts for m in world.meshes)} vertices, "
               f"{len(world.batches)} batches, {len(world.sprites)} sprites, {len(world.drawlist)} draw entries, "
-              f"{time.time() - t0:.1f} s")
+              f"{len(world.mirrorlist)} mirror entries, {reflecting} frames reflect, {time.time() - t0:.1f} s")
         print(budget_table(world))
 
 

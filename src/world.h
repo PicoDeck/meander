@@ -4,6 +4,7 @@
 // What every frame reads stays in two PSRAM blocks: the frames, sections, segments and
 // draw lists, and the sprite batches with their sprites. Meshes, textures and images are
 // copied by the renderer as they are added, so the bytes they came from are freed at once.
+// The near water is made twice, as the file has it and blended, for the frames that reflect.
 #pragma once
 
 #include <stdbool.h>
@@ -13,7 +14,14 @@
 
 #define WORLD_FILE_VERSION 1
 #define WORLD_NONE 0xFFFFu
-// Records (triangles and sprites) per scene. A frame here needs at most about 3,050.
+#define WORLD_MESH_WATER 2u  // a mesh's kind in the file: 0 land, 1 skirt, 2 water
+// The level of water that reflects: the near strip, painted behind everything over land cut at
+// the waterline, so that only the reflection lies under it. The others (ribbons) sort among
+// land that lies at the water's level under them, and stay opaque.
+#define WORLD_NEAR_WATER_LEVEL 0u
+// Records (triangles and sprites) per scene. A scene here needs at most about 2,900 (a
+// reflection's about 1,000); a reflecting frame is two scenes, each with its own records
+// (tools/hostcheck prints both).
 #define WORLD_CAPACITY 6000
 // The most sections a world may have: the results keep a line for each, and the results
 // screen a bar.
@@ -79,17 +87,22 @@ typedef struct {
   uint32_t nframes, nsections, nsegments, ndraw, nmirror, nbatches, nsprites;
   world_globals_t globals;
 
-  // Mesh i's handle and its drawMesh bias. Texture and image slots are their indexes
-  // in the file, as texAdd and imageAdd gave them.
+  // Mesh i's handle and its drawMesh bias, and for near water its blended twin (NULL for the
+  // others): the same mesh with every triangle PC3D_TM_BLEND, drawn in place of it in a frame
+  // that reflects. Texture and image slots are their indexes in the file, as texAdd and
+  // imageAdd gave them.
   pc3dmesh_t *meshes;
+  pc3dmesh_t *blend;
   float *bias;
   uint32_t nmeshes, ntextures, nimages;
+  int water_tex;  // the water meshes' texture slot, which scrolls; -1 with no water
 
   void *lists_block;    // frames, sections, segments, drawlist, mirrorlist
   void *sprites_block;  // batches, sprites
-  void *mesh_table;     // meshes[] and bias[]
+  void *mesh_table;     // meshes[], blend[] and bias[]
   uint32_t kept_bytes;  // the three blocks above
-  uint32_t mesh_bytes;  // what the renderer's copies of the meshes take, 22 B a vertex and 8 a triangle
+  uint32_t mesh_bytes;  // what the renderer's copies of the meshes take, twins included: 22 B a
+                        // vertex and 8 a triangle
 
   // Set by the progress callback to stop the load at its next step (world_load clears it as
   // it starts): it returns false with WORLD_CANCELLED, having freed what it made.

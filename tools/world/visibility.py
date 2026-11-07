@@ -3,20 +3,53 @@
 A segment's camera is every one of its frames. A chunk, a water mesh or a batch is listed if it
 meets the frustum, widened by 15%, at any of them, and a chunk's level goes by its nearest distance
 to the camera at any of them. Bounds here are in the mockup's coordinates; the frustum is worked
-out in the C API's, whose z is negated."""
+out in the C API's, whose z is negated.
+
+Reflection, per frame. Only the near strip of water reflects: it is painted behind everything over
+land cut at the waterline, so in a reflecting frame nothing but the reflection lies under it, blended.
+Ribbons sort among coarse land that lies at the water's level under them, so blended they would mix
+with that land: they stay opaque. A frame reflects when some of the near strip it draws can be seen,
+on screen and not behind the land, in a segment whose camera stays low (REFLECT_MAX_EYE_Y); its water
+rows are every screen row that near strip touches, hidden or not, so that blended water always lies
+over the reflection. A segment's mirror list is what
+of its draw list stands tall (MIRROR_MIN_HEIGHT) and whose reflection can land in a reflecting frame's
+rows."""
+import functools
 import math
 from dataclasses import dataclass, field
 
 import numpy as np
 
 import chunks
-from chunks import (FLOWER, LEVELS, SHORE_LEVELS, TOP_LEVEL, TREE, TUFT, WATER_LEVELS, WATER_NEAR,
+from chunks import (FLOWER, LEVELS, SHORE_LEVELS, TOP_LEVEL, TREE, TUFT, WATER_FLOOR, WATER_LEVELS, WATER_NEAR,
                     WATER_RIBBON_FIRST, WATER_TOP)
-from path import FOV_Y, FRAMES, SEGMENT_FRAMES, camera_axes
+from path import FOCAL, FOV_Y, FRAMES, SCREEN, SEGMENT_FRAMES, camera_axes, frame_axes, pixel_rays, screen_extent
 
 FRUSTUM_WIDEN = 1.15
 ZNEAR = 0.5
 ZFAR = 900.0
+
+# The mirror pass draws only meshes with a point above this, in metres, and trees: the storyboard's
+# 5 m, which keeps the reflection to the mountains and forest and saves the low land's work. The
+# one place it is set. Raising it is one of the last cuts the plan allows (Task 14).
+MIRROR_MIN_HEIGHT = 5.0
+MIRROR_ROW_MARGIN = 24  # rows above and below a frame's water rows that the mirror list also covers
+# Looking for water that can be seen: a ray through every VIS_STEP-th pixel of the water rows, and
+# VIS_MARCH height-map samples along each to the water it meets.
+VIS_STEP = 2
+VIS_MARCH = 160
+VIS_BATCH = 256  # rays marched at a time, so a frame that shows water stops at the first that does
+# A frame between two that reflect, fewer than this many frames apart, reflects too if its near water
+# is on screen: where the water shows as a sliver finer than the rays, the reflection doesn't flicker.
+REFLECT_GAP = SEGMENT_FRAMES
+# Metres above the water. A segment whose camera rises above this at any frame does not reflect, so
+# reflection starts only where a segment starts, as any change of draw list does. From higher up the
+# water is seen too steeply to mirror much, and only part of the river is near strip: blended over the
+# reflected zenith it reads as a dark band beside the opaque ribbons, and pops where a stretch turns
+# from ribbon to near strip (the overlook, frames 0-164). 28 m starts the reflection at frame 165,
+# where that stretch of river already changes.
+REFLECT_MAX_EYE_Y = 28.0
+NO_ROWS = (1, 0)  # row0 > row1: the frame does not reflect
 
 
 @dataclass(frozen=True)
@@ -267,3 +300,160 @@ def bake_segments(meshes, batches, bounds, path):
         seg.sprites = _select_sprites(batches, bounds, cam)
         lists.append(seg)
     return lists, skirts_need
+
+
+# ── Reflection ──────────────────────────────────────────────────────────────
+
+
+def _near_water(lst):
+    """The near strips a list draws: the water that reflects."""
+    return [k for k in lst.water if k[0] == WATER_NEAR]
+
+
+@functools.lru_cache(maxsize=None)
+def _water_tris(key):
+    """A water mesh's triangles, t x 3 x 3, in the API's space."""
+    m = chunks.water_mesh(key)
+    return m.xyz.astype(float)[m.idx.astype(int)]
+
+
+def water_rows(frames, lists):
+    """Per frame, the screen rows (first, last) that the near strip its segment draws touches, hidden
+    or not: every row any of it reaches, so a row the renderer might fill is never left out. NO_ROWS
+    when none is on screen. Worked out from the frame records as the app reads them (float32)."""
+    rows = np.zeros((len(frames), 2), dtype=np.int16)
+    for i, f in enumerate(frames):
+        keys = _near_water(lists[int(f["segment"])])
+        ext = screen_extent(f, np.concatenate([_water_tris(k) for k in keys]), ZNEAR) if keys else None
+        if ext is None:
+            rows[i] = NO_ROWS
+        else:
+            # A hundredth of a pixel each way: the device works in float32.
+            rows[i] = (max(0, math.floor(ext[0] - 0.01)), min(SCREEN - 1, math.ceil(ext[1] + 0.01) - 1))
+    return rows
+
+
+def _inside_any(px, pz, keys):
+    """Whether each point (x, mockup z) lies on one of the water meshes `keys`, seen from above."""
+    out = np.zeros(len(px), dtype=bool)
+    for key in keys:
+        tri = _water_tris(key)[..., [0, 2]] * (1.0, -1.0)  # t x 3 x (x, mockup z)
+        lo, hi = tri.min(axis=(0, 1)), tri.max(axis=(0, 1))
+        near = np.nonzero(~out & (px >= lo[0]) & (px <= hi[0]) & (pz >= lo[1]) & (pz <= hi[1]))[0]
+        if len(near) == 0:
+            continue
+        p = np.column_stack((px[near], pz[near]))[:, None, :]
+        a, b, c = tri[:, 0][None], tri[:, 1][None], tri[:, 2][None]
+        s1 = (b[..., 0] - a[..., 0]) * (p[..., 1] - a[..., 1]) - (b[..., 1] - a[..., 1]) * (p[..., 0] - a[..., 0])
+        s2 = (c[..., 0] - b[..., 0]) * (p[..., 1] - b[..., 1]) - (c[..., 1] - b[..., 1]) * (p[..., 0] - b[..., 0])
+        s3 = (a[..., 0] - c[..., 0]) * (p[..., 1] - c[..., 1]) - (a[..., 1] - c[..., 1]) * (p[..., 0] - c[..., 0])
+        out[near] = (((s1 >= 0) & (s2 >= 0) & (s3 >= 0)) | ((s1 <= 0) & (s2 <= 0) & (s3 <= 0))).any(axis=1)
+    return out
+
+
+def _water_seen(frame, terrain, lst, row0, row1):
+    """Whether some of the near strip the list draws shows in the frame's rows: a ray through a pixel
+    meets the water's plane on it, over the river (land below the plane there), inside one of the
+    list's fine chunks (coarse land lies at the water's level over it) and on none of the list's
+    ribbons (which are painted over it), with no land in the way, by the height map. Sprites are not
+    counted as cover, so this errs towards seeing it."""
+    xs = np.arange(VIS_STEP / 2, SCREEN, VIS_STEP)
+    ys = np.arange(row0 + 0.5, row1 + 1, VIS_STEP)
+    gx, gy = np.meshgrid(xs, ys)
+    d = pixel_rays(frame, gx.ravel(), gy.ravel())
+    eye = np.asarray(frame["eye"], dtype=float)
+    down = d[:, 1] < 0
+    d, t = d[down], -eye[1] / d[down, 1]
+    hit = eye + d * t[:, None]
+    hx, hz = hit[:, 0], -hit[:, 2]
+    fine = np.array([chunks.chunk_rect(k) for k in lst.chunks if k[0] < SHORE_LEVELS]).reshape(-1, 4)
+    keep = ((hx[:, None] >= fine[:, 0]) & (hx[:, None] <= fine[:, 1])
+            & (hz[:, None] >= fine[:, 2]) & (hz[:, None] <= fine[:, 3])).any(axis=1)
+    keep[keep] = terrain.height_at(hx[keep], hz[keep]) < 0.0
+    keep[keep] = _inside_any(hx[keep], hz[keep], _near_water(lst))
+    keep[keep] = ~_inside_any(hx[keep], hz[keep], [k for k in lst.water if k[0] != WATER_NEAR])
+    d, t = d[keep], t[keep]
+    s = np.arange(1, VIS_MARCH) / VIS_MARCH
+    for i in range(0, len(d), VIS_BATCH):
+        q = eye + (d[i:i + VIS_BATCH] * t[i:i + VIS_BATCH, None])[:, None, :] * s[None, :, None]
+        h = terrain.height_at(q[..., 0].ravel(), -q[..., 2].ravel()).reshape(q.shape[:2])
+        if not (h > q[..., 1]).any(axis=1).all():
+            return True
+    return False
+
+
+def reflecting_rows(frames, lists, terrain):
+    """Per frame, the rows of water_rows when some of that near strip can be seen, or when the frame
+    lies in a gap of fewer than REFLECT_GAP frames between two that reflect; else NO_ROWS. Never in a
+    segment that rises above REFLECT_MAX_EYE_Y."""
+    rows = water_rows(frames, lists)
+    low = (frames["eye"][:, 1].reshape(-1, SEGMENT_FRAMES) <= REFLECT_MAX_EYE_Y).all(axis=1).repeat(SEGMENT_FRAMES)
+    on_screen = (rows[:, 0] <= rows[:, 1]) & low
+    seen = np.array([bool(on) and _water_seen(f, terrain, lists[int(f["segment"])], int(r[0]), int(r[1]))
+                     for f, r, on in zip(frames, rows, on_screen)])
+    reflecting = np.nonzero(seen)[0]
+    for a, b in zip(reflecting[:-1], reflecting[1:]):
+        if 1 < b - a < REFLECT_GAP:
+            seen[a + 1:b] = on_screen[a + 1:b]
+    rows[~seen] = NO_ROWS
+    return rows
+
+
+def _reflection_in_rows(bounds, frames, rows):
+    """For boxes (x0, x1, y0, y1, z0, z1): whether each one's reflection in the water's plane meets the
+    view, its sides widened by FRUSTUM_WIDEN and its height limited to a frame's rows widened by
+    MIRROR_ROW_MARGIN, at any of the frames that reflect."""
+    b = np.asarray(bounds, dtype=float).reshape(-1, 6)
+    lo = np.column_stack((b[:, 0], -b[:, 3], -b[:, 5]))  # the reflection: y -> -y
+    hi = np.column_stack((b[:, 1], -b[:, 2], -b[:, 4]))
+    corners = np.stack([np.column_stack(c) for c in
+                        ((a, e, i) for a in (lo[:, 0], hi[:, 0]) for e in (lo[:, 1], hi[:, 1]) for i in (lo[:, 2], hi[:, 2]))],
+                       axis=1)
+    tan_side = math.tan(FOV_Y / 2) * FRUSTUM_WIDEN
+    seen = np.zeros(len(b), dtype=bool)
+    for f, (row0, row1) in zip(frames, rows):
+        if row0 > row1:
+            continue
+        eye, right, up, back = frame_axes(f)
+        d = corners - eye
+        xv, yv, depth = d @ right, d @ up, -(d @ back)
+        above = (SCREEN / 2 - (row0 - MIRROR_ROW_MARGIN)) / FOCAL  # yv / depth at the top row's top edge
+        below = (SCREEN / 2 - (row1 + 1 + MIRROR_ROW_MARGIN)) / FOCAL
+        outside = ((xv > depth * tan_side).all(axis=1) | (-xv > depth * tan_side).all(axis=1)
+                   | (yv > depth * above).all(axis=1) | (yv < depth * below).all(axis=1)
+                   | (depth < ZNEAR).all(axis=1) | (depth > ZFAR).all(axis=1))
+        seen |= ~outside
+    return seen
+
+
+def _chunk_box(meshes, key, floor=None):
+    """A chunk's bounds, reaching down to `floor` when given (a skirt hangs below its chunk)."""
+    b = meshes.bounds[key[0]][key[2] * chunks.chunks_per_side(key[0]) + key[1]].copy()
+    if floor is not None:
+        b[2] = min(b[2], floor)
+    return b
+
+
+def bake_mirror(meshes, lists, batch_bounds, frames, rows, tall):
+    """Each segment's mirror list, a SegmentList: the chunks and skirts of its draw list for which
+    tall(("c", key)) or tall(("s", key, side)) holds, and its tree batches at the counts it draws them,
+    whose reflection can land in the rows of a frame of the segment that reflects."""
+    out = []
+    for seg, lst in enumerate(lists):
+        f = slice(seg * SEGMENT_FRAMES, (seg + 1) * SEGMENT_FRAMES)
+        mirror = SegmentList()
+        if (rows[f, 0] <= rows[f, 1]).any():
+            cands = [k for k in lst.chunks if tall(("c", k))]
+            if cands:
+                seen = _reflection_in_rows([_chunk_box(meshes, k) for k in cands], frames[f], rows[f])
+                mirror.chunks = [k for k, s in zip(cands, seen) if s]
+            cands = [ks for ks in lst.skirts if tall(("s",) + ks)]
+            if cands:
+                seen = _reflection_in_rows([_chunk_box(meshes, k, WATER_FLOOR) for k, _ in cands], frames[f], rows[f])
+                mirror.skirts = [ks for ks, s in zip(cands, seen) if s]
+            cands = [(k, n) for k, n in lst.sprites if k[0] == TREE]
+            if cands:
+                seen = _reflection_in_rows([batch_bounds[k] for k, _ in cands], frames[f], rows[f])
+                mirror.sprites = [kn for kn, s in zip(cands, seen) if s]
+        out.append(mirror)
+    return out

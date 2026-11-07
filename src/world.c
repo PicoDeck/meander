@@ -266,8 +266,10 @@ static bool add_images(const PicoCalcAPI *api, pc3d_t g, const uint8_t *p, const
   return true;
 }
 
-// meshNew for each mesh in [p, end), its handle and bias kept at its index.
-static bool add_meshes(const PicoCalcAPI *api, const uint8_t *p, const uint8_t *end, world_t *w, progress_t *prog) {
+// meshNew for each mesh in [p, end), its handle and bias kept at its index; and for near water,
+// its blended twin, made from the same bytes with the flags turned to blend (meshNew has copied
+// them by then, and the bytes are scratch). Any water mesh's texture is the one that scrolls.
+static bool add_meshes(const PicoCalcAPI *api, uint8_t *p, const uint8_t *end, world_t *w, progress_t *prog) {
   for (uint32_t i = 0; i < w->nmeshes; i++) {
     const uint32_t nv = end - p >= 16 ? rd32(p) : 0, nt = end - p >= 16 ? rd32(p + 4) : 0;
     const uint32_t body = 22u * nv + 8u * nt;
@@ -275,7 +277,7 @@ static bool add_meshes(const PicoCalcAPI *api, const uint8_t *p, const uint8_t *
       fail(w, WORLD_DAMAGED, "mesh %u is cut short or misshapen", (unsigned)i);
       return false;
     }
-    const uint8_t *q = p + 16;
+    uint8_t *q = p + 16, *flags = q + 22u * nv + 7u * nt;
     const pc3d_mesh_desc_t d = {
         .nverts = (int)nv,
         .ntris = (int)nt,
@@ -284,12 +286,22 @@ static bool add_meshes(const PicoCalcAPI *api, const uint8_t *p, const uint8_t *
         .color = (const uint16_t *)(q + 20u * nv),
         .idx = (const uint16_t *)(q + 22u * nv),
         .tex = q + 22u * nv + 6u * nt,
-        .flags = q + 22u * nv + 7u * nt,
+        .flags = flags,
     };
     w->meshes[i] = api->gfx3d->meshNew(&d);
     if (!w->meshes[i]) {
       fail(w, WORLD_REFUSED, "mesh %u", (unsigned)i);
       return false;
+    }
+    if (p[12] == WORLD_MESH_WATER && w->water_tex < 0) w->water_tex = d.tex[0];
+    if (p[12] == WORLD_MESH_WATER && p[13] == WORLD_NEAR_WATER_LEVEL) {
+      for (uint32_t k = 0; k < nt; k++) flags[k] |= PC3D_TM_BLEND;
+      w->blend[i] = api->gfx3d->meshNew(&d);
+      if (!w->blend[i]) {
+        fail(w, WORLD_REFUSED, "mesh %u, blended", (unsigned)i);
+        return false;
+      }
+      w->mesh_bytes += body;
     }
     memcpy(&w->bias[i], p + 8, sizeof(float));
     w->mesh_bytes += body;
@@ -301,6 +313,7 @@ static bool add_meshes(const PicoCalcAPI *api, const uint8_t *p, const uint8_t *
 
 static bool open_checked(const PicoCalcAPI *api, const char *path, pcfile_t *f, header_t *h, world_t *w) {
   memset(w, 0, sizeof *w);
+  w->water_tex = -1;
   *f = api->fs->open(path, "rb");
   if (!*f) {
     fail(w, WORLD_MISSING, "%s", path);
@@ -367,12 +380,13 @@ bool world_load(const PicoCalcAPI *api, pc3d_t g, const char *path, world_t *w, 
 
   // Meshes: meshNew copies the arrays, so the bytes it read from go too.
   w->nmeshes = h.count[S_MESHES];
-  const uint32_t table_len = w->nmeshes * (uint32_t)(sizeof(pc3dmesh_t) + sizeof(float));
+  const uint32_t table_len = w->nmeshes * (uint32_t)(2u * sizeof(pc3dmesh_t) + sizeof(float));
   w->mesh_table = alloc(api, table_len, w, "the mesh table");
   if (!w->mesh_table) goto done;
   memset(w->mesh_table, 0, table_len);
   w->meshes = w->mesh_table;
-  w->bias = (float *)(w->meshes + w->nmeshes);
+  w->blend = w->meshes + w->nmeshes;
+  w->bias = (float *)(w->blend + w->nmeshes);
   scratch = alloc(api, meshes_len, w, "the meshes");
   if (!scratch || !read_span(api, f, o[S_MESHES], meshes_len, scratch, &prog)) goto done;
   if (!add_meshes(api, scratch, scratch + meshes_len, w, &prog)) goto done;
@@ -413,8 +427,10 @@ done:
 }
 
 void world_free(const PicoCalcAPI *api, world_t *w) {
-  for (uint32_t i = 0; w->meshes && i < w->nmeshes; i++)
+  for (uint32_t i = 0; w->meshes && i < w->nmeshes; i++) {
     if (w->meshes[i]) api->gfx3d->meshFree(w->meshes[i]);
+    if (w->blend[i]) api->gfx3d->meshFree(w->blend[i]);
+  }
   api->psram->qmiFree(w->mesh_table);
   api->psram->qmiFree(w->lists_block);
   api->psram->qmiFree(w->sprites_block);

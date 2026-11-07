@@ -60,6 +60,7 @@ void dev_parse(const char *json, dev_opts_t *dev) {
   if (json_int(json, "first_frame", &v) && v >= 0) dev->first_frame = v;
   if (json_int(json, "frames_limit", &v) && v > 0) dev->frames_limit = v;
   json_bool(json, "fail_write", &dev->fail_write);
+  json_bool(json, "hold", &dev->hold);
   json_string(json, "music", dev->music, sizeof dev->music);
 }
 
@@ -77,6 +78,6 @@ void dev_load(const PicoCalcAPI *api, const char *app_id, dev_opts_t *dev) {
   // field the parser takes: a run with a file there is not a clean run to compare.
   dev->present = true;
   dev_parse(json, dev);
-  api->sys->log("MEANDER dev.json: first_frame=%d frames_limit=%d fail_write=%d music=%s", dev->first_frame,
-                dev->frames_limit, (int)dev->fail_write, dev->music);
+  api->sys->log("MEANDER dev.json: first_frame=%d frames_limit=%d fail_write=%d hold=%d music=%s", dev->first_frame,
+                dev->frames_limit, (int)dev->fail_write, (int)dev->hold, dev->music);
 }
