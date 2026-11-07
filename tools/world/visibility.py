@@ -103,11 +103,15 @@ THIN = {
 CAPS = {TREE: 320, FLOWER: 1100, TUFT: 420}
 
 # Sprite levels. Each kind's images come at several resolutions (art.py), and a batch is drawn at
-# the finest level whose image is at most LEVEL_MINIFY times as tall as a sprite of the kind's mean
-# size shows at the batch's nearest distance: an image is minified at most that much where it is
-# nearest. Flowers and tufts choose by quarter of their cell (chunks.QUARTERED): the same sprites
-# the cell's count draws, split by where they stand, so the thinning is untouched.
-LEVEL_MINIFY = 2.0
+# the finest level k whose image is at most LEVEL_MINIFY[kind][k] times as tall as a sprite of the
+# kind's mean size shows at the batch's nearest distance: an image is minified at most that much
+# where it is nearest. The last level, which has no entry, is drawn wherever none finer is. Flowers
+# and tufts choose by quarter of their cell (chunks.QUARTERED): the same sprites the cell's count
+# draws, split by where they stand, so the thinning is untouched.
+# A level's every row read is a texel line or more, so a finer image costs where it is minified
+# (Task 14c, on the device). Trees leave their finest level at 1.5x minified, not 2x: the half level
+# there is magnified at most 1.33x, the same tree, and the meadow's forest edge reads half the lines.
+LEVEL_MINIFY = {TREE: (1.5, 2.0), FLOWER: (2.0, 2.0), TUFT: (2.0,)}
 # Rocks: listed where the land under them is fine enough to have a shoreline (SHORE_LEVELS), so
 # that the near water lies round them and no ribbon sorts over them, and nearer than the last
 # distance (metres, nearest point at any frame of the segment): at level 0 nearer than the first,
@@ -279,8 +283,8 @@ def sprite_level(kind, distance):
     """The level a kind's batch is drawn at, its nearest point `distance` metres off."""
     shows = sum(PROP_SIZE[kind]) / 2 * FOCAL / max(float(distance), 1e-3)
     heights = art.LEVEL_HEIGHTS[kind]
-    for level, h in enumerate(heights):
-        if h <= LEVEL_MINIFY * shows:
+    for level, (h, most) in enumerate(zip(heights, LEVEL_MINIFY[kind])):
+        if h <= most * shows:
             return level
     return len(heights) - 1
 

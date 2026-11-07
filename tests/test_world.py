@@ -816,6 +816,26 @@ def test_no_rock_too_near_the_camera(world):
 # ── Sprite levels keep the thinning ────────────────────────────────────────
 
 
+def test_sprite_levels_by_distance():
+    """visibility.LEVEL_MINIFY names every level of a kind but the last, which is drawn wherever none
+    finer is. A batch further off is never drawn at a finer level, the finest is drawn close up and
+    the last far off, and wherever a level other than the last is drawn its image is minified no more
+    than its entry allows."""
+    import art
+    import chunks
+    from path import FOCAL
+
+    for kind, heights in zip((chunks.TREE, chunks.FLOWER, chunks.TUFT), art.LEVEL_HEIGHTS):
+        most = visibility.LEVEL_MINIFY[kind]
+        assert len(most) == len(heights) - 1, kind
+        distance = np.geomspace(0.5, 900.0, 600)
+        levels = [visibility.sprite_level(kind, d) for d in distance]
+        assert levels == sorted(levels) and levels[0] == 0 and levels[-1] == len(heights) - 1, kind
+        for d, lv in zip(distance, levels):
+            if lv < len(heights) - 1:
+                assert heights[lv] <= most[lv] * sum(chunks.PROP_SIZE[kind]) / 2 * FOCAL / d, (kind, d, lv)
+
+
 def test_quartered_levels_draw_the_cells_first_n(monkeypatch):
     """What 14c's thinning relies on: a cell's draw is its batch's first n sprites, a prefix as n
     grows. With levels chosen by quarter (visibility._split_levels, chunks.level_batch), the sprites a
