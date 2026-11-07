@@ -13,6 +13,7 @@ import pytest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools" / "world"))
 
+import visibility  # noqa: E402
 import worldfile  # noqa: E402
 from worldfile import (  # noqa: E402
     FLOWER_SLOTS, MESH_LAND, MESH_SKIRT, MESH_WATER, NONE, PINE_SLOTS, TEX_SKY, TEX_WATER, TUFT_SLOTS,
@@ -642,14 +643,17 @@ def test_sections_align_for_the_app(world):
 
 # ── Reflection ─────────────────────────────────────────────────────────────
 
-MIRROR_MIN_HEIGHT = 5.0  # metres: the mirror pass draws meshes with a point above this, and trees
+# Metres: the storyboard's floor for what the reflection shows. The mirror list's meshes must stand
+# above it whatever the builder's own limit (visibility.MIRROR_MIN_HEIGHT), which may only rise.
+MIRROR_FLOOR = 5.0
 RIVER_SEGMENTS = range(510 // 15, 929 // 15 + 1)
 
 
 def test_mirror_list_is_tall_only(world):
-    """A segment's mirror list holds only land and skirt meshes with a point above 5 m, and tree
-    batches, each as the segment's draw list draws it (one level of detail, one thinning); and every
-    segment of the river mirrors both land and trees."""
+    """A segment's mirror list holds only land and skirt meshes with a point above 5 m (the floor, not
+    the builder's limit, which may rise above it), and tree batches, each as the segment's draw list
+    draws it (one level of detail, one thinning); and every segment of the river mirrors both land and
+    trees."""
     for seg in range(len(world.segments)):
         s = world.segments[seg]
         first, count = int(s["mirror_first"]), int(s["mirror_count"])
@@ -660,7 +664,7 @@ def test_mirror_list_is_tall_only(world):
             if e["mesh"] != NONE:
                 m = world.meshes[int(e["mesh"])]
                 assert m.kind in (MESH_LAND, MESH_SKIRT), f"segment {seg}: mesh {int(e['mesh'])} of kind {m.kind}"
-                assert float(m.xyz[:, 1].max()) > MIRROR_MIN_HEIGHT, f"segment {seg}: mesh {int(e['mesh'])} is low"
+                assert float(m.xyz[:, 1].max()) > MIRROR_FLOOR, f"segment {seg}: mesh {int(e['mesh'])} is low"
                 meshes += 1
             if e["batch"] != NONE:
                 slots = world.batch_sprites(int(e["batch"]), int(e["count"]))["slot"]
@@ -714,19 +718,20 @@ def test_no_reflection_when_unneeded(world, terrain, water_extents):
 
 
 def test_nothing_tall_left_out_of_the_reflection(world, terrain):
-    """Ground above 5 m whose reflection lands in a reflecting frame's water rows on screen lies in a
-    chunk the segment draws, and in its mirror list when that chunk is tall: so the mirror list's
-    culling can't cut a mountain out of the river. At each segment's first and last frames, over an
-    8 m grid of the map reflected in the water's plane."""
+    """Ground above the builder's limit (visibility.MIRROR_MIN_HEIGHT) whose reflection lands in a
+    reflecting frame's water rows on screen lies in a chunk the segment draws, and in its mirror list
+    when that chunk is tall by the same limit: so the mirror list's culling can't cut a mountain out of
+    the river, whatever the limit is set to. At each segment's first and last frames, over an 8 m grid
+    of the map reflected in the water's plane."""
     xs, zs = np.meshgrid(np.arange(-396.0, 400.0, 8.0), np.arange(-96.0, 700.0, 8.0))
     gx, gz = xs.ravel(), zs.ravel()
     gy = terrain.height_at(gx, gz)
-    keep = gy > MIRROR_MIN_HEIGHT
+    keep = gy > visibility.MIRROR_MIN_HEIGHT
     points = np.column_stack((gx[keep], gy[keep], -gz[keep]))
     mirrored = points * np.array([1.0, -1.0, 1.0])
     land = land_ids(world)
     rects = {i: chunk_rect(world.meshes[i]) for i in land}
-    tall = {i: float(world.meshes[i].xyz[:, 1].max()) > MIRROR_MIN_HEIGHT for i in land}
+    tall = {i: float(world.meshes[i].xyz[:, 1].max()) > visibility.MIRROR_MIN_HEIGHT for i in land}
     checked = 0
     for seg in range(len(world.segments)):
         ids = [int(e["mesh"]) for e in world.segment_entries(seg) if e["mesh"] != NONE and int(e["mesh"]) in rects]

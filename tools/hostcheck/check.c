@@ -235,9 +235,14 @@ int main(int argc, char **argv) {
   }
   const char *out_dir = argc > 3 && strcmp(argv[2], "-o") == 0 ? argv[3] : NULL;
   pc3d_t g = gfx3d_new_ex(W, H, WORLD_CAPACITY);
+  if (!g) {
+    fprintf(stderr, "%s: no renderer context at capacity %d\n", argv[0], WORLD_CAPACITY);
+    return 1;
+  }
   world_t w;
-  if (!g || !world_load(&k_api, g, argv[1], &w, NULL)) {
+  if (!world_load(&k_api, g, argv[1], &w, NULL)) {
     fprintf(stderr, "%s: could not load it the way the app does: %s: %s\n", argv[1], world_err_title(w.err), w.why);
+    gfx3d_free(g);
     return 1;
   }
 
@@ -250,12 +255,16 @@ int main(int argc, char **argv) {
     run_frame(&r, (int)i);
     const world_frame_t *f = &w.frames[i];
     const bool mirrored = reflects(f);
-    if (S.scenes != (mirrored ? 2 : 1) || S.scene_was_mirror[0] != mirrored || S.scene_was_mirror[S.scenes - 1] ||
-        S.mirror || S.clip_y0 != 0 || S.clip_y1 != H - 1) {
-      printf("FAIL: frame %u: run_frame drew %d scenes, mirror %d then %d, leaving the mirror %s and the clip at "
-             "rows %d-%d\n",
-             i, S.scenes, (int)S.scene_was_mirror[0], (int)S.scene_was_mirror[S.scenes - 1], S.mirror ? "on" : "off",
-             S.clip_y0, S.clip_y1);
+    // S.scene_was_mirror holds the first two scenes only: what a third or later one was isn't kept.
+    const int kept = S.scenes < 2 ? S.scenes : 2;
+    const bool first_mirror = kept > 0 && S.scene_was_mirror[0];
+    const bool last_mirror = kept > 0 && S.scene_was_mirror[kept - 1];
+    if (S.scenes != (mirrored ? 2 : 1) || first_mirror != mirrored || last_mirror || S.mirror || S.clip_x0 != 0 ||
+        S.clip_x1 != W - 1 || S.clip_y0 != 0 || S.clip_y1 != H - 1) {
+      printf("FAIL: frame %u: run_frame drew %d scenes", i, S.scenes);
+      if (kept) printf(", %smirror %d then %d", S.scenes > 2 ? "the first two " : "", (int)first_mirror, (int)last_mirror);
+      printf(", leaving the mirror %s and the clip at columns %d-%d, rows %d-%d\n", S.mirror ? "on" : "off", S.clip_x0,
+             S.clip_x1, S.clip_y0, S.clip_y1);
       return 1;
     }
     const pc3d_stats_t *st = &r.stats;

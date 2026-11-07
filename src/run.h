@@ -17,10 +17,12 @@
 #define RUN_FRAME_SLOW_US 2000000u
 #define RUN_POLL_SLOW_US 500000u
 
-// The water moves along v by this many texture repeats a frame (texScroll's offset is
-// frame * this, taken in whole cycles of RUN_WATER_PERIOD frames so the float stays small).
-#define RUN_WATER_V_PER_FRAME 0.004f
-#define RUN_WATER_PERIOD 250  // frames to a whole repeat at that speed
+// The water moves along v by a whole texture repeat every RUN_WATER_PERIOD frames, so
+// RUN_WATER_V_PER_FRAME (0.004) repeats a frame. texScroll's offset is taken in whole cycles,
+// (frame % RUN_WATER_PERIOD) * RUN_WATER_V_PER_FRAME, so the float stays small; the speed is
+// derived from the period so the two cannot disagree.
+#define RUN_WATER_PERIOD 250
+#define RUN_WATER_V_PER_FRAME (1.0f / (float)RUN_WATER_PERIOD)
 
 typedef struct {
   uint32_t first, last;          // the run's frames in this section; first > last: none
