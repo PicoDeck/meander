@@ -15,6 +15,9 @@
 #define WORLD_NONE 0xFFFFu
 // Records (triangles and sprites) per scene. A frame here needs at most about 3,050.
 #define WORLD_CAPACITY 6000
+// The most sections a world may have: the results keep a line for each, and the results
+// screen a bar.
+#define WORLD_MAX_SECTIONS 8
 
 // The API this app needs: gfx3d and the sys entries that came with it. Checked before
 // anything touches api->gfx3d, which older firmware does not have.
@@ -61,6 +64,7 @@ typedef enum {
   WORLD_DAMAGED,    // not a world file, cut short, or its counts and offsets disagree
   WORLD_NO_MEMORY,  // a qmiAlloc failed
   WORLD_REFUSED,    // the renderer refused something in it: bad data, or out of memory
+  WORLD_CANCELLED,  // the progress callback set cancel: the user left while it loaded
 } world_err_t;
 
 typedef struct {
@@ -87,6 +91,10 @@ typedef struct {
   uint32_t kept_bytes;  // the three blocks above
   uint32_t mesh_bytes;  // what the renderer's copies of the meshes take, 22 B a vertex and 8 a triangle
 
+  // Set by the progress callback to stop the load at its next step (world_load clears it as
+  // it starts): it returns false with WORLD_CANCELLED, having freed what it made.
+  bool cancel;
+
   world_err_t err;
   char why[64];  // on failure, what went wrong, for the screen
 } world_t;
@@ -96,9 +104,10 @@ typedef struct {
 bool world_check(const PicoCalcAPI *api, const char *path, world_t *w);
 
 // Loads the whole file into g: projection, fog, textures, images, the sky, then meshes, in
-// worldfile.py's order, and validates every index a frame will follow. progress (may be
-// NULL) hears 0..100 as it goes. False with w->err and w->why set on any failure, having
-// freed whatever it allocated; textures and images already added stay with g.
+// worldfile.py's order, and validates every index a frame will follow, and that the sections
+// cover the frames in order. progress (may be NULL) hears 0..100 as it goes, and may set
+// w->cancel. False with w->err and w->why set on any failure, having freed whatever it
+// allocated; textures and images already added stay with g.
 bool world_load(const PicoCalcAPI *api, pc3d_t g, const char *path, world_t *w, void (*progress)(int pct));
 
 // Frees the meshes and blocks. The context, and its textures and images, are the caller's.

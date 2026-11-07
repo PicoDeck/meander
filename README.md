@@ -49,34 +49,69 @@ the device.
 
 A native C app (`net.picodeck.meander`), built like PicoDeck's other native apps: softfp on the
 single-precision FPU, `-ffp-contract=off`, `-O2`. It checks the firmware's API version, loads
-`world.bin` behind a loading screen, then plays the frames: each one a function of its number,
-drawn, presented and the OS polled, with the idle timer reset so the screen stays lit. The last
-frame stays up until a key; the system menu's Exit leaves at once.
+`world.bin` behind a loading screen, draws the first frame once untimed (so the renderer has its
+memory before the clock starts), then plays the frames: each one a function of its number, drawn,
+presented and the OS polled, with the idle timer reset so the screen stays lit. After the last
+frame it writes the results and shows them until a key. The system menu's Exit leaves at once,
+while loading or during the run, and a run that does not finish writes nothing.
 
 | File | What it does |
 |---|---|
-| `src/main.c` | Startup checks, `dev.json`, the loading screen's progress, the run |
+| `src/main.c` | Startup checks, the loading screen's progress, the run and its results |
+| `src/dev.c` | Reads `dev.json` |
 | `src/world.c` | Reads `world.bin` into the renderer and checks every index a frame follows |
-| `src/run.c` | One frame, and the frame loop with its stage timers |
-| `src/screen.c` | The message and loading screens |
+| `src/run.c` | One frame, and the timed frame loop: times, stage timers, the fingerprint's CRCs |
+| `src/stats.c` | Frame-time figures, CRC-32, and the one number format the screen and files use |
+| `src/results.c` | `results.json` and `frames.csv` |
+| `src/screen.c` | The message, loading and results screens |
 | `sdk/native/` | PicoDeck's native SDK files, copied by `make sync-sdk` |
 
 ```
 make            # build/main.elf
 make stage      # build/stage/meander: main.elf, app.json, world.bin, as /apps/meander holds them
-make test-sim   # tests/test_smoke.py: the app in PicoDeck's simulator
+make test-host  # tests/test_stats.c and tests/test_load.c on the host
+make test-sim   # tests/test_smoke.py and tests/test_results.py: the app in PicoDeck's simulator
 make sync-sdk   # copy the SDK from PICODECK; commit the result
 ```
 
-`make stage` adds `min_psram_kb` to the staged `app.json`: `world.bin`'s size plus 1 MB, so it
-follows the art. Stage on a device with the PicoDeck MCP's `push_app(build/stage/meander, ...)`.
+`make stage` adds two fields to the staged `app.json`: `version`, from `MEANDER_APP_VERSION` in
+`src/results.h` (the one place it is defined, so `results.json` and the launcher always agree),
+and `min_psram_kb`, `world.bin`'s size plus 1 MB, so it follows the art. Stage on a device with
+the PicoDeck MCP's `push_app(build/stage/meander, ...)`.
 
-**`dev.json`**, in the app's data folder (`/data/net.picodeck.meander/dev.json`), is for tests and
-reviews. Without it the run is the full, normal one. It may set `first_frame` and `frames_limit`
-(integers), `music` (a path) and `fail_write` (a test hook for the results); any field that is
-missing or not of its type is ignored, so a malformed file gives the full run, still marked as a
-dev run. A `first_frame` past the last frame starts at 0. The app logs what it read
-(`MEANDER dev.json: ...`).
+`make test-host` builds with `HOSTCC` (gcc by default, which has no sanitizer runtimes here); for
+the sanitizers, `make test-host HOSTCC=clang HOST_SAN=-fsanitize=address,undefined`. The simulator
+tests read the checkout only from `PICODECK`, which `make test-sim` sets; run directly without it,
+they skip and say why.
+
+### Results
+
+A complete run writes two files to `/data/net.picodeck.meander/`, after the last frame (nothing
+touches the card while it is timed), and deletes both before the first one:
+
+- `results.json`: the design's format (section 7), plus `interrupted`, `music`, `overflow` (records
+  the renderer dropped over the run), `dev` and `low_power` (the battery under 15%). A frame's time
+  runs from its start to the next frame's, the present and `sys->poll()` included; `run_ms` is
+  their sum. `stages_avg_ms` comes from the app's own timers, as `getStats` has no times:
+  `geometry` the camera and draw calls, `raster` `end`, `present` the flush and `poll` the poll.
+  A section covers only the frames run in it, and its `fingerprint` is the CRC-32 of its first
+  and last frame's back-buffer CRCs, taken before the present and off the clock. `battery_pct` is
+  `null` when the battery has not been read yet.
+- `frames.csv`: `frame,us`, then a line per frame.
+
+A frame over 2 s, or a `sys->poll()` over 500 ms (the system menu opens inside it), marks the run
+`"interrupted": true`; it still finishes and writes. The app logs `MEANDER done` once the files are
+written, or `MEANDER write failed`; either comes once, and only for a run that reached its last
+frame.
+
+### dev.json
+
+`/data/net.picodeck.meander/dev.json` is for tests and reviews. Without it the run is the full,
+normal one. It may set `first_frame` and `frames_limit` (integers), `music` (a path) and
+`fail_write` (true: writing `results.json` fails as a full card would, so the screen says it was not
+saved); any field that is missing or not of its type is ignored, so a malformed file gives the
+full run. Any `dev.json` at all marks the results `"dev": true`. A `first_frame` past the last
+frame starts at 0. The app logs what it read (`MEANDER dev.json: ...`).
 
 The app logs `MEANDER loaded in N ms ...` (with the firmware, clock and PSRAM figures) before the
 first frame and `MEANDER end: N frames ...` after the last. On the device a native app's log line

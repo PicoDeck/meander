@@ -23,14 +23,22 @@ LDFLAGS = -T sdk/native/linker.ld \
           -Wl,--no-warn-rwx-segments \
           -nostartfiles -nodefaultlibs -lc -lm -lgcc
 
-SRCS    = src/main.c src/world.c src/run.c src/screen.c
+SRCS    = src/main.c src/world.c src/run.c src/screen.c src/dev.c src/stats.c src/results.c
 HDRS    = $(wildcard src/*.h) sdk/native/os.h sdk/native/app_abi.h sdk/native/terminal.h
 ELF     = build/main.elf
 STAGE   = build/stage/meander
 # What the app's build takes from the SDK.
 SDK_FILES = os.h app_abi.h terminal.h linker.ld stubs.c
+# The app's version, defined once in src/results.h: results.json says it, and make stage puts
+# it in the staged app.json.
+APP_VERSION := $(shell sed -n 's/^\#define MEANDER_APP_VERSION "\(.*\)"$$/\1/p' src/results.h)
 
-.PHONY: all world test test-sim check-render stage sync-sdk clean
+# The host tests: gcc by default. With clang, the sanitizers too:
+#   make test-host HOSTCC=clang HOST_SAN=-fsanitize=address,undefined
+HOST_SAN ?=
+HOST_CFLAGS = -std=gnu11 -O1 -g -Wall -Wextra -Werror -ffp-contract=off $(HOST_SAN) -Isrc -Isdk/native
+
+.PHONY: all world test test-host test-sim check-render stage sync-sdk clean
 
 all: $(ELF)
 
@@ -44,25 +52,36 @@ data/world.bin:
 test:
 	$(PYTHON) -m pytest tests/test_world.py
 
-# The app in PicoDeck's simulator: tests/test_smoke.py stages it itself.
+# The app's pure parts and loaders on the host: stats and formatting, dev.json's parser, and
+# world_load over a fake API (with data/world.bin as well, when it is there).
+test-host:
+	@mkdir -p build/host
+	$(HOSTCC) $(HOST_CFLAGS) tests/test_stats.c src/stats.c -o build/host/test_stats
+	$(HOSTCC) $(HOST_CFLAGS) tests/test_load.c src/world.c src/dev.c -o build/host/test_load
+	build/host/test_stats
+	build/host/test_load data/world.bin
+
+# The app in PicoDeck's simulator: the tests stage it themselves.
 test-sim:
-	PICODECK=$(PICODECK) $(PYTHON) -m pytest tests/test_smoke.py
+	PICODECK=$(PICODECK) $(PYTHON) -m pytest tests/test_smoke.py tests/test_results.py
 
 $(ELF): $(SRCS) $(HDRS) sdk/native/stubs.c sdk/native/linker.ld Makefile
 	@mkdir -p build
 	$(CC) $(CFLAGS) $(SRCS) $(CFLAGS_STUBS) sdk/native/stubs.c $(LDFLAGS) -o $@
 	arm-none-eabi-size $@
 
-# The app as installed at /apps/meander/, ready for push_app. min_psram_kb is world.bin's
-# size plus 1 MB, so it follows the art.
+# The app as installed at /apps/meander/, ready for push_app. app.json gains the version from
+# src/results.h, and min_psram_kb: world.bin's size plus 1 MB, so it follows the art.
 stage: $(ELF) app.json data/world.bin
+	@test -n "$(APP_VERSION)" || { echo "stage: no MEANDER_APP_VERSION in src/results.h"; exit 1; }
 	rm -rf $(STAGE)
 	mkdir -p $(STAGE)
 	$(STRIP) -o $(STAGE)/main.elf $(ELF)
 	cp data/world.bin $(STAGE)/world.bin
 	$(PYTHON) -c 'import json, os, sys; a = json.load(open("app.json")); \
+		a["version"] = sys.argv[2]; \
 		a["min_psram_kb"] = (os.path.getsize("data/world.bin") + 1023) // 1024 + 1024; \
-		json.dump(a, open(sys.argv[1], "w"), indent=4)' $(STAGE)/app.json
+		json.dump(a, open(sys.argv[1], "w"), indent=4)' $(STAGE)/app.json "$(APP_VERSION)"
 
 # Copies the SDK files the build uses from $(PICODECK)/sdk/native. Commit the result.
 sync-sdk:
@@ -84,4 +103,4 @@ else
 endif
 
 clean:
-	rm -rf build/main.elf build/stage
+	rm -rf build/main.elf build/stage build/host

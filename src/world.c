@@ -38,6 +38,7 @@ typedef struct {
 
 typedef struct {
   void (*fn)(int pct);
+  world_t *w;  // whose cancel fn may set
   uint32_t done, total;
   int last;
 } progress_t;
@@ -64,15 +65,29 @@ static uint16_t rd16(const uint8_t *p) {
   return v;
 }
 
-static void advance(progress_t *p, uint32_t n) {
+// n more bytes done, and fn told when the percentage moves. False, with the error set, once
+// fn has asked the load to stop: each step of the load checks it, so the load stops before
+// its next report.
+static bool advance(progress_t *p, uint32_t n) {
   p->done += n;
-  if (!p->fn) return;
-  int pct = p->total ? (int)((uint64_t)p->done * 100u / p->total) : 100;
-  if (pct > 100) pct = 100;
-  if (pct != p->last) {
-    p->last = pct;
-    p->fn(pct);
+  if (p->fn) {
+    int pct = p->total ? (int)((uint64_t)p->done * 100u / p->total) : 100;
+    if (pct > 100) pct = 100;
+    if (pct != p->last) {
+      p->last = pct;
+      p->fn(pct);
+    }
   }
+  if (p->w->cancel) {
+    fail(p->w, WORLD_CANCELLED, "stopped");
+    return false;
+  }
+  return true;
+}
+
+static bool cut_short(world_t *w) {
+  fail(w, WORLD_DAMAGED, "it is cut short");
+  return false;
 }
 
 static bool read_all(const PicoCalcAPI *api, pcfile_t f, void *dst, uint32_t len) {
@@ -86,16 +101,17 @@ static bool read_all(const PicoCalcAPI *api, pcfile_t f, void *dst, uint32_t len
   return true;
 }
 
-// len bytes from off into dst, reporting progress a chunk at a time.
+// len bytes from off into dst, reporting progress a chunk at a time. False, with the error
+// set, when the file is short or the load was cancelled.
 static bool read_span(const PicoCalcAPI *api, pcfile_t f, uint32_t off, uint32_t len, uint8_t *dst,
                       progress_t *p) {
-  if (!api->fs->seek(f, off)) return false;
+  if (!api->fs->seek(f, off)) return cut_short(p->w);
   while (len) {
     const uint32_t n = len > READ_CHUNK ? READ_CHUNK : len;
-    if (!read_all(api, f, dst, n)) return false;
+    if (!read_all(api, f, dst, n)) return cut_short(p->w);
     dst += n;
     len -= n;
-    advance(p, n);
+    if (!advance(p, n)) return false;
   }
   return true;
 }
@@ -127,10 +143,7 @@ static bool read_header(const PicoCalcAPI *api, pcfile_t f, header_t *h, world_t
 static bool check_table(const header_t *h, world_t *w) {
   for (int i = 0; i < NSECT; i++) {
     const uint32_t end = i + 1 < NSECT ? h->off[i + 1] : h->size;
-    if (end > h->size) {
-      fail(w, WORLD_DAMAGED, "it is cut short");
-      return false;
-    }
+    if (end > h->size) return cut_short(w);
     if (h->off[i] % 4u || h->off[i] < HEADER_SIZE || h->off[i] > end ||
         (k_record[i] && h->count[i] > (end - h->off[i]) / k_record[i])) {
       fail(w, WORLD_DAMAGED, "section %d is out of place", i);
@@ -138,7 +151,8 @@ static bool check_table(const header_t *h, world_t *w) {
     }
   }
   if (h->count[S_FRAMES] == 0 || h->count[S_FRAMES] != h->frames || h->count[S_SECTIONS] == 0 ||
-      h->count[S_SEGMENTS] == 0 || h->count[S_GLOBALS] != 1 || h->count[S_MESHES] > 0xFFFFu) {
+      h->count[S_SECTIONS] > WORLD_MAX_SECTIONS || h->count[S_SEGMENTS] == 0 || h->count[S_GLOBALS] != 1 ||
+      h->count[S_MESHES] > 0xFFFFu) {
     fail(w, WORLD_DAMAGED, "its counts disagree");
     return false;
   }
@@ -153,18 +167,30 @@ static bool entries_ok(const world_t *w, const world_entry_t *e, uint32_t n) {
   return true;
 }
 
-// Every index a frame follows, so that no frame can read outside what was loaded.
+// Every index a frame follows, so that no frame can read outside what was loaded; and the
+// sections covering the frames in order, each frame in its own, as the results add them up.
 static bool check_refs(world_t *w) {
+  uint32_t next = 0;  // the first frame the next section must start at
+  for (uint32_t i = 0; i < w->nsections; i++) {
+    const world_section_t *s = &w->sections[i];
+    if (s->first_frame != next || s->last_frame < s->first_frame || s->last_frame >= w->nframes) {
+      fail(w, WORLD_DAMAGED, "section %u is out of order", (unsigned)i);
+      return false;
+    }
+    next = s->last_frame + 1u;
+  }
+  if (next != w->nframes) {
+    fail(w, WORLD_DAMAGED, "the sections leave out frames");
+    return false;
+  }
   for (uint32_t i = 0; i < w->nframes; i++) {
-    if (w->frames[i].segment >= w->nsegments || w->frames[i].section >= w->nsections) {
+    const world_frame_t *f = &w->frames[i];
+    if (f->segment >= w->nsegments || f->section >= w->nsections) {
       fail(w, WORLD_DAMAGED, "frame %u points nowhere", (unsigned)i);
       return false;
     }
-  }
-  for (uint32_t i = 0; i < w->nsections; i++) {
-    const world_section_t *s = &w->sections[i];
-    if (s->first_frame > s->last_frame || s->last_frame >= w->nframes) {
-      fail(w, WORLD_DAMAGED, "section %u has no frames", (unsigned)i);
+    if (i < w->sections[f->section].first_frame || i > w->sections[f->section].last_frame) {
+      fail(w, WORLD_DAMAGED, "frame %u is outside its section", (unsigned)i);
       return false;
     }
   }
@@ -268,7 +294,7 @@ static bool add_meshes(const PicoCalcAPI *api, const uint8_t *p, const uint8_t *
     memcpy(&w->bias[i], p + 8, sizeof(float));
     w->mesh_bytes += body;
     p += align4(16u + body);
-    advance(prog, align4(16u + body));
+    if (!advance(prog, align4(16u + body))) return false;
   }
   return true;
 }
@@ -309,11 +335,11 @@ bool world_load(const PicoCalcAPI *api, pc3d_t g, const char *path, world_t *w, 
   const uint32_t lists_len = o[S_MESHES] - o[S_FRAMES], meshes_len = o[S_BATCHES] - o[S_MESHES],
                  sprites_len = o[S_TEXTURES] - o[S_BATCHES], art_len = o[S_GLOBALS] - o[S_TEXTURES];
   // Every byte read, and the mesh bytes again as they are made into meshes.
-  progress_t prog = {progress, 0, lists_len + sprites_len + art_len + 2u * meshes_len, -1};
-  advance(&prog, 0);
+  progress_t prog = {progress, w, 0, lists_len + sprites_len + art_len + 2u * meshes_len, -1};
+  if (!advance(&prog, 0)) goto done;
 
   if (!api->fs->seek(f, o[S_GLOBALS]) || !read_all(api, f, &w->globals, sizeof w->globals)) {
-    fail(w, WORLD_DAMAGED, "cut short");
+    cut_short(w);
     goto done;
   }
   const world_globals_t *gl = &w->globals;
@@ -326,10 +352,7 @@ bool world_load(const PicoCalcAPI *api, pc3d_t g, const char *path, world_t *w, 
 
   // Textures and images: the renderer copies them, so their bytes go once added.
   scratch = alloc(api, art_len, w, "the textures");
-  if (!scratch || !read_span(api, f, o[S_TEXTURES], art_len, scratch, &prog)) {
-    if (scratch) fail(w, WORLD_DAMAGED, "cut short");
-    goto done;
-  }
+  if (!scratch || !read_span(api, f, o[S_TEXTURES], art_len, scratch, &prog)) goto done;
   const uint8_t *images = scratch + (o[S_IMAGES] - o[S_TEXTURES]);
   if (!add_textures(api, g, scratch, images, h.count[S_TEXTURES], w) ||
       !add_images(api, g, images, scratch + art_len, h.count[S_IMAGES], w))
@@ -351,10 +374,7 @@ bool world_load(const PicoCalcAPI *api, pc3d_t g, const char *path, world_t *w, 
   w->meshes = w->mesh_table;
   w->bias = (float *)(w->meshes + w->nmeshes);
   scratch = alloc(api, meshes_len, w, "the meshes");
-  if (!scratch || !read_span(api, f, o[S_MESHES], meshes_len, scratch, &prog)) {
-    if (scratch) fail(w, WORLD_DAMAGED, "cut short");
-    goto done;
-  }
+  if (!scratch || !read_span(api, f, o[S_MESHES], meshes_len, scratch, &prog)) goto done;
   if (!add_meshes(api, scratch, scratch + meshes_len, w, &prog)) goto done;
   api->psram->qmiFree(scratch);
   scratch = NULL;
@@ -366,10 +386,8 @@ bool world_load(const PicoCalcAPI *api, pc3d_t g, const char *path, world_t *w, 
   if (!w->lists_block || !w->sprites_block) goto done;
   w->kept_bytes = lists_len + sprites_len + table_len;
   if (!read_span(api, f, o[S_FRAMES], lists_len, w->lists_block, &prog) ||
-      !read_span(api, f, o[S_BATCHES], sprites_len, w->sprites_block, &prog)) {
-    fail(w, WORLD_DAMAGED, "cut short");
+      !read_span(api, f, o[S_BATCHES], sprites_len, w->sprites_block, &prog))
     goto done;
-  }
   const uint8_t *lists = w->lists_block, *sprites = w->sprites_block;
   w->frames = (const world_frame_t *)(lists + o[S_FRAMES] - o[S_FRAMES]);
   w->sections = (const world_section_t *)(lists + o[S_SECTIONS] - o[S_FRAMES]);
@@ -416,6 +434,7 @@ const char *world_err_title(world_err_t err) {
     case WORLD_DAMAGED: return "world.bin is damaged";
     case WORLD_NO_MEMORY: return "Not enough memory for world.bin";
     case WORLD_REFUSED: return "The renderer refused world.bin";
+    case WORLD_CANCELLED: return "Loading stopped";
   }
   return "world.bin did not load";
 }
