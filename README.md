@@ -67,8 +67,8 @@ with its sha256, so a changed source fails `tests/test_assets.py`.
   it must: a sprite's every pixel costs) and made at its levels: that image, half of it, and for
   pines a quarter, for flowers about 8 x 12. Each segment draws a batch at the finest level whose
   image is at most twice as tall as its sprites show where the batch is nearest (a tree's finest,
-  1.5 times; `visibility.LEVEL_MINIFY`); flowers and tufts choose by quarter of their 8 m cell,
-  splitting the cell's first N, so the thinning is the same.
+  1.5 times; a flower's or a tuft's finest, no taller: `visibility.LEVEL_MINIFY`); flowers and tufts
+  choose by quarter of their 8 m cell, splitting the cell's first N, so the thinning is the same.
 - **Tiles** (`art.py`): each 64 x 64 PNG is made to repeat (blended with itself moved half a tile),
   its contrast set by the manifest, and divided by its mean: a modulator, as before.
 - **Rocks** (`tools/assets/mesh_bake.py`, with `trimesh`): each model is reduced to three levels of
