@@ -191,7 +191,8 @@ def test_icon_corners_are_the_launcher_background():
 def test_make_icon_reproduces_the_committed_icon(tmp_path):
     out = tmp_path / "icon.png"
     subprocess.run([sys.executable, str(ROOT / "tools" / "assets" / "make_icon.py"), "--out", str(out)], check=True)
-    assert list(Image.open(out).convert("RGB").getdata()) == list(Image.open(ICON).convert("RGB").getdata())
+    made, committed = Image.open(out).convert("RGB"), Image.open(ICON).convert("RGB")
+    assert made.size == committed.size and made.tobytes() == committed.tobytes()
 
 
 def test_stage_puts_the_icon_beside_main_elf():
