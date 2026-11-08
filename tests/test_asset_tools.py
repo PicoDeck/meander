@@ -166,3 +166,36 @@ def test_tripo_logs_a_success(tripo, monkeypatch):
     tripo.model("u", "a rock", "grass", 3, 1000)
     [e] = _entries(tripo.LOG)
     assert e["files"] == ["assets/src/tripo/u.glb", "assets/src/tripo/u_preview.png"] and "failure" not in e
+
+
+# ---- the launcher icon (Task 21) ----
+
+import subprocess  # noqa: E402
+
+ICON = ROOT / "data" / "icon.png"
+BG = (12, 16, 48)
+
+
+def test_icon_is_24x24_and_opaque():
+    im = Image.open(ICON)
+    assert im.size == (24, 24)
+    assert im.mode == "RGB" or (im.mode == "RGBA" and min(im.getchannel("A").getdata()) == 255)
+
+
+def test_icon_corners_are_the_launcher_background():
+    im = Image.open(ICON).convert("RGB")
+    for xy in ((0, 0), (23, 0), (0, 23), (23, 23)):
+        assert im.getpixel(xy) == BG
+
+
+def test_make_icon_reproduces_the_committed_icon(tmp_path):
+    out = tmp_path / "icon.png"
+    subprocess.run([sys.executable, str(ROOT / "tools" / "assets" / "make_icon.py"), "--out", str(out)], check=True)
+    assert list(Image.open(out).convert("RGB").getdata()) == list(Image.open(ICON).convert("RGB").getdata())
+
+
+def test_stage_puts_the_icon_beside_main_elf():
+    subprocess.run(["make", "stage"], cwd=ROOT, check=True, capture_output=True)
+    stage = ROOT / "build" / "stage" / "meander"
+    assert (stage / "main.elf").exists()
+    assert (stage / "icon.png").read_bytes() == ICON.read_bytes()

@@ -39,6 +39,7 @@ opaque ribbons instead: near water there would show the pale sky low down and lo
 | `tools/world/preview.py` | Draws baked frames in software, to check the look away from the device |
 | `tools/hostcheck/check.c` | Runs the file through PicoDeck's real renderer on the host |
 | `tools/run_bench.py`, `tools/devserial.py` | Runs the app on the device, unattended, and takes the median |
+| `tools/assets/make_icon.py` | `data/icon.png`, the launcher icon: the PixelLab cosmos (`flower_pink_07`), 24x24, on the launcher's icon background; `--source` takes another flower |
 | `tools/compare.py` | Compares two results: did a build get slower? |
 | `tools/secms.py` | A run's or a bench's exact fps, overall and by section, from `frames.csv` |
 
@@ -145,7 +146,7 @@ at once, while loading or during the run, and a run that does not finish writes 
 
 ```
 make            # build/main.elf
-make stage      # build/stage/meander: main.elf, app.json, world.bin, music.qoa when there
+make stage      # build/stage/meander: main.elf, app.json, world.bin, music.qoa and icon.png when there
 make test-host  # tests/test_stats.c, tests/test_load.c and tests/test_screen.c on the host
 make test-sim   # tests/test_smoke.py and tests/test_results.py: the app in PicoDeck's simulator
 make sync-sdk   # copy the SDK from PICODECK; commit the result
@@ -156,7 +157,7 @@ make sync-sdk   # copy the SDK from PICODECK; commit the result
 and `min_psram_kb`, `world.bin`'s size plus 1.25 MB, so it follows the art (on the device the app
 held the world plus 1,136 KB of the launcher's largest block at its first frame). It copies
 `data/music.qoa` in as `music.qoa` when that file is there, and stages without music otherwise (the
-runs then record `"music": false`). Stage on a device with the PicoDeck MCP's
+runs then record `"music": false`). It also copies `data/icon.png` in as `icon.png`, the launcher's icon (opaque 24x24, made by `tools/assets/make_icon.py` from the PixelLab cosmos, on (12, 16, 48)). Stage on a device with the PicoDeck MCP's
 `push_app(build/stage/meander, ...)`.
 
 `make test-host` builds with `HOSTCC` (gcc by default, which has no sanitizer runtimes here); for
