@@ -748,6 +748,98 @@ def test_no_reflection_when_unneeded(world, terrain, water_extents):
             assert world.segments[seg]["mirror_count"] == 0, f"segment {seg} mirrors with no reflecting frame"
 
 
+OVERLOOK = range(0, 240)
+
+
+def ribbons(world, frame):
+    """The water meshes the frame's segment draws that are not near water: the opaque ribbons."""
+    return [world.meshes[int(e["mesh"])] for e in world.segment_entries(int(frame["segment"]))
+            if e["mesh"] != NONE and world.meshes[int(e["mesh"])].kind == MESH_WATER
+            and world.meshes[int(e["mesh"])].level != NEAR_WATER_LEVEL]
+
+
+def river_on_screen(frame):
+    """The river's line, a point a metre along the valley (file z = -z), and which of its points are on
+    screen in the frame, land or no land in front."""
+    z = np.arange(Z0, Z0 + WORLD, 1.0)
+    x = 38 * np.sin(z * 0.011 + 0.4) + 16 * np.sin(z * 0.027 + 2.1) + 6 * np.sin(z * 0.07)
+    sx, sy, depth = project(frame, np.column_stack((x, np.zeros_like(z), -z)))
+    return z, (depth > 0.5) & (sx >= 0) & (sx < SCREEN) & (sy >= 0) & (sy < SCREEN)
+
+
+def water_kind(world, frame, z):
+    """What the frame draws the river with at each z (along the valley): 2 a ribbon, which paints over
+    any near water there, 1 near water, 0 none."""
+    kind = np.zeros(len(z), dtype=int)
+    for level, meshes in ((1, near_water(world, frame)), (2, ribbons(world, frame))):
+        for m in meshes:
+            lo, hi = -float(m.xyz[:, 2].max()), -float(m.xyz[:, 2].min())
+            kind[(z >= lo) & (z < hi)] = level
+    return kind
+
+
+def test_overlook_reflects_wherever_the_river_shows(world):
+    """Task 14e: the overlook reflects. Every frame of it with the river on screen reflects, so none of
+    its segments reflects in some frames and not others: from frame 0 to the descent the reflection
+    neither starts nor stops."""
+    for frame in OVERLOOK:
+        f = world.frames[frame]
+        assert reflects(f) or not river_on_screen(f)[1].any(), \
+            f"overlook frame {frame} shows the river and does not reflect"
+    for seg in range(len(OVERLOOK) // world.segment_frames):
+        frames = world.frames[seg * world.segment_frames:(seg + 1) * world.segment_frames]
+        assert len({reflects(f) for f in frames}) == 1, f"overlook segment {seg} reflects only in some frames"
+
+
+def luma(c):
+    """Brightness of host-order RGB565 colours, 0..1."""
+    c = np.asarray(c, dtype=np.uint32)
+    return 0.30 * ((c >> 11) & 31) / 31 + 0.59 * ((c >> 5) & 63) / 63 + 0.11 * (c & 31) / 31
+
+
+def test_no_ribbon_where_the_near_water_would_be_darker(world):
+    """Where the river is drawn as a ribbon (opaque), near water there would be at least as light as
+    the ribbon's water: the near strip meets the ribbons only where it shows the sky's paler part, so
+    it reads as no darker band beside them (Task 14e). The water shows the sky as steeply above it as
+    the eye sees it below; the sky in the file is darker than the water from some elevation up. No
+    ribbon a segment draws is seen more steeply than that in any of its frames (measured to its box,
+    which is nearer than any of it)."""
+    water_luma = float(luma(next(m for m in world.meshes if m.kind == MESH_WATER).color[0]))
+    rows = luma(world.textures[TEX_SKY].mips[0]).mean(axis=1)[:world.globals.sky_horizon_row]  # above the horizon
+    darker = np.nonzero(rows <= water_luma)[0]
+    assert len(darker) and darker.max() < len(rows) - 1, "the sky is darker than the water nowhere, or everywhere"
+    steepest = (world.globals.sky_horizon_row - darker.max() - 0.5) / FOCAL  # a tangent: the lowest darker row
+    worst = 0.0
+    for frame in range(len(world.frames)):
+        f = world.frames[frame]
+        eye = np.asarray(f["eye"], dtype=float)
+        for m in ribbons(world, f):
+            x0, x1 = float(m.xyz[:, 0].min()), float(m.xyz[:, 0].max())
+            z0, z1 = float(m.xyz[:, 2].min()), float(m.xyz[:, 2].max())
+            dx, dz = max(x0 - eye[0], eye[0] - x1, 0.0), max(z0 - eye[2], eye[2] - z1, 0.0)
+            tan_seen = eye[1] / max(math.hypot(dx, dz), 1e-6)
+            worst = max(worst, tan_seen)
+            assert tan_seen < steepest, (f"frame {frame} draws a ribbon seen {math.degrees(math.atan(tan_seen)):.1f} "
+                                         f"degrees below the eye; near water there would be darker "
+                                         f"(from {math.degrees(math.atan(steepest)):.1f})")
+    assert worst > 0.5 * steepest, "no ribbon comes near the limit: what it tests is not there"
+
+
+def test_overlook_river_keeps_its_kind_on_screen(world):
+    """No stretch of river on screen turns from ribbon to near water, or back, where a segment of the
+    overlook gives way to the next, up to the descent's first: the pop Task 12 cut the overlook's
+    reflection for (Task 14e)."""
+    for first in range(world.segment_frames, len(OVERLOOK) + 1, world.segment_frames):
+        a, b = world.frames[first - 1], world.frames[first]
+        z, seen_a = river_on_screen(a)
+        seen = seen_a & river_on_screen(b)[1]
+        ka, kb = water_kind(world, a, z), water_kind(world, b, z)
+        turned = seen & (ka > 0) & (kb > 0) & (ka != kb)
+        assert not turned.any(), (f"frames {first - 1}-{first}: the river at z {z[turned].min():.0f}-{z[turned].max():.0f} "
+                                  f"turns from {'ribbon' if ka[turned][0] == 2 else 'near water'} to "
+                                  f"{'ribbon' if kb[turned][0] == 2 else 'near water'} on screen")
+
+
 def test_nothing_tall_left_out_of_the_reflection(world, terrain):
     """Ground above the builder's limit (visibility.MIRROR_MIN_HEIGHT) whose reflection lands in a
     reflecting frame's water rows on screen lies in a chunk the segment draws, and in its mirror list

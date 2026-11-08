@@ -67,9 +67,9 @@ Drawing it with the C API (sdk/native/os.h), in this order:
             its place when the frame reflects
         batch != 0xFFFF: drawSprites(g, &sprites[batch.first], sprite_count, 0)
     end(g)
-  A frame reflects when some of its near water can be seen, in a segment whose camera stays below
-  28 m (visibility.py says why). Its rows cover all of that near water on screen, hidden or not, so
-  blended water always lies over the reflection; tools/hostcheck checks it through the renderer.
+  A frame reflects when some of its near water can be seen (visibility.py says which water is near
+  and why). Its rows cover all of that near water on screen, hidden or not, so blended water always
+  lies over the reflection; tools/hostcheck checks it through the renderer.
 
 Coordinates are the C API's: right-handed, y up, the camera looks along -z at yaw 0. The river
 valley runs towards -z; the design's "z" (a stop at z = 205) is world z = -205. Colours are

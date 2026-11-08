@@ -17,9 +17,11 @@ water covers. The build is seeded, so it comes out byte-identical every time, wh
 itself isn't committed. The art is generated (below, "The art"); the build reads it from the
 repository and calls no paid service.
 
-The river reflects the mountains and forest where the camera is low (from frame 165, under 28 m) and
-its near water can be seen: the land and trees standing over 5 m are drawn reflected into the water's
-rows, and the near water is blended over them (`tools/world/visibility.py` says which water and why).
+The river reflects the sky, mountains and forest wherever its near water can be seen, from the first
+frame: the land and trees standing over 5 m are drawn reflected into the water's rows, and the near
+water is blended over them. Far off, where the river is seen at a shallow angle, it is drawn as
+opaque ribbons instead: near water there would show the pale sky low down and look much the same
+(`tools/world/visibility.py` says which water and why).
 
 | File | What it does |
 |---|---|

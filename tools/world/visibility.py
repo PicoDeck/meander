@@ -8,12 +8,11 @@ coordinates; the frustum is worked out in the C API's, whose z is negated.
 Reflection, per frame. Only the near strip of water reflects: it is painted behind everything over
 land cut at the waterline, so in a reflecting frame nothing but the reflection lies under it, blended.
 Ribbons sort among coarse land that lies at the water's level under them, so blended they would mix
-with that land: they stay opaque. A frame reflects when some of the near strip it draws can be seen,
-on screen and not behind the land, in a segment whose camera stays low (REFLECT_MAX_EYE_Y); its water
-rows are every screen row that near strip touches, hidden or not, so that blended water always lies
-over the reflection. A segment's mirror list is what
-of its draw list stands tall (MIRROR_MIN_HEIGHT) and whose reflection can land in a reflecting frame's
-rows."""
+with that land: they stay opaque, and are drawn only where the river is seen at a shallow angle
+(RIBBON_STEEPEST). A frame reflects when some of the near strip it draws can be seen, on screen and
+not behind the land; its water rows are every screen row that near strip touches, hidden or not, so
+that blended water always lies over the reflection. A segment's mirror list is what of its draw list
+stands tall (MIRROR_MIN_HEIGHT) and whose reflection can land in a reflecting frame's rows."""
 import functools
 import math
 from dataclasses import dataclass, field
@@ -43,13 +42,21 @@ VIS_BATCH = 256  # rays marched at a time, so a frame that shows water stops at 
 # A frame between two that reflect, fewer than this many frames apart, reflects too if its near water
 # is on screen: where the water shows as a sliver finer than the rays, the reflection doesn't flicker.
 REFLECT_GAP = SEGMENT_FRAMES
-# Metres above the water. A segment whose camera rises above this at any frame does not reflect, so
-# reflection starts only where a segment starts, as any change of draw list does. From higher up the
-# water is seen too steeply to mirror much, and only part of the river is near strip: blended over the
-# reflected zenith it reads as a dark band beside the opaque ribbons, and pops where a stretch turns
-# from ribbon to near strip (the overlook, frames 0-164). 28 m starts the reflection at frame 165,
-# where that stretch of river already changes.
-REFLECT_MAX_EYE_Y = 28.0
+# Radians below the eye: the steepest any of a ribbon may be seen at, in any frame of a segment that
+# lists it. Water shows the sky as steeply above it as the eye sees the water below, so near water
+# seen more steeply than this shows the sky's upper part (art.ZENITH at the top) and, blended, is
+# darker than a ribbon's opaque water: the sky's gradient crosses the water's brightness at 19.3
+# degrees (tests/test_world.py reckons it from the file). Where a ribbon would be seen more steeply,
+# the land under it splits down to a level with a shoreline (_select_chunks) and the near strip lies
+# there instead, reflecting. Lower down, the split distances do that already. From high up (the
+# overlook, frames 0-164) it brings the near strip out to z 92, as far as it reaches at frame 165:
+# from frame 0 to 284 the river meets the ribbons there, seen at 16.5 to 17.4 degrees, nearly the
+# same colour either side, and no stretch on screen turns from ribbon to near strip. Before it the
+# overlook's near strip lay under the camera only, read as a dark band beside the ribbons and popped
+# in where a stretch turned, so the overlook did not reflect (Task 12; Task 14e). Any limit from
+# about 17.5 to 23.5 degrees lists the same; under 17.4 the descent's and the meadow's lists change
+# too, and over 24 the first segment's near strip stops at z 44.
+RIBBON_STEEPEST = math.radians(19.0)
 NO_ROWS = (1, 0)  # row0 > row1: the frame does not reflect
 
 
@@ -189,9 +196,24 @@ def _in_view_and_nearest(bounds, cam):
     return in_view, nearest
 
 
+def _steep_ribbons(cam):
+    """The boxes (x0, x1, z0, z1) of the ribbons some of which a frame sees more steeply than
+    RIBBON_STEEPEST below the eye."""
+    keys = [(WATER_RIBBON_FIRST, i) for i in range(chunks.water_count(WATER_RIBBON_FIRST))]
+    b = np.array([chunks.water_bounds(k) for k in keys])
+    steep = np.zeros(len(b), dtype=bool)
+    for f in range(len(cam.eye)):
+        dx = np.maximum(np.maximum(b[:, 0] - cam.mock_x[f], cam.mock_x[f] - b[:, 1]), 0.0)
+        dz = np.maximum(np.maximum(b[:, 4] - cam.mock_z[f], cam.mock_z[f] - b[:, 5]), 0.0)
+        steep |= cam.eye[f][1] > np.hypot(dx, dz) * math.tan(RIBBON_STEEPEST)
+    return b[steep][:, [0, 1, 4, 5]]
+
+
 def _select_chunks(meshes, cam):
-    """The tree's leaves for this camera: in view, and split where the camera is near."""
+    """The tree's leaves for this camera: in view, and split where the camera is near, and down to
+    land with a shoreline under a ribbon seen steeply (RIBBON_STEEPEST)."""
     views = [_in_view_and_nearest(b, cam) for b in meshes.bounds]
+    steep = _steep_ribbons(cam)
     leaves = []
     count = chunks.chunks_per_side(TOP_LEVEL)
     stack = [(TOP_LEVEL, ix, iz) for iz in range(count) for ix in range(count)]
@@ -202,7 +224,10 @@ def _select_chunks(meshes, cam):
         in_view, nearest = views[level]
         if not in_view[i]:
             continue
-        if level > 0 and nearest[i] < LEVELS[level].split:
+        x0, x1, z0, z1 = chunks.chunk_rect(key)
+        under_steep = level >= SHORE_LEVELS and bool(
+            ((steep[:, 0] < x1) & (steep[:, 1] > x0) & (steep[:, 2] < z1) & (steep[:, 3] > z0)).any())
+        if level > 0 and (nearest[i] < LEVELS[level].split or under_steep):
             stack.extend(chunks.children(key))
         elif meshes.has_surface(key):
             leaves.append(key)
@@ -467,11 +492,9 @@ def _water_seen(frame, terrain, lst, row0, row1):
 
 def reflecting_rows(frames, lists, terrain):
     """Per frame, the rows of water_rows when some of that near strip can be seen, or when the frame
-    lies in a gap of fewer than REFLECT_GAP frames between two that reflect; else NO_ROWS. Never in a
-    segment that rises above REFLECT_MAX_EYE_Y."""
+    lies in a gap of fewer than REFLECT_GAP frames between two that reflect; else NO_ROWS."""
     rows = water_rows(frames, lists)
-    low = (frames["eye"][:, 1].reshape(-1, SEGMENT_FRAMES) <= REFLECT_MAX_EYE_Y).all(axis=1).repeat(SEGMENT_FRAMES)
-    on_screen = (rows[:, 0] <= rows[:, 1]) & low
+    on_screen = rows[:, 0] <= rows[:, 1]
     seen = np.array([bool(on) and _water_seen(f, terrain, lists[int(f["segment"])], int(r[0]), int(r[1]))
                      for f, r, on in zip(frames, rows, on_screen)])
     reflecting = np.nonzero(seen)[0]
