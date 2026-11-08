@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Makes the music the app plays from the candidate mp3s in assets/src/ (tools/assets/music.md).
 # One candidate is left in the tree: music-6 (Sonilo), the owner's pick. The other five (ACE-Step 1-3,
-# Sonilo 4-5) were removed at Review 3 (2026-11-08) and can be recovered from git, commit 42f162b, e.g.
-#   git show 42f162b:assets/src/music-3.mp3 > assets/src/music-3.mp3
-# (this script then makes a music-3.qoa beside it, and `prep_music.sh 3` makes it data/music.qoa).
+# Sonilo 4-5) were removed at Review 3 (2026-11-08), from the tree and from git's history; music.md
+# records how each was made. Put another candidate's mp3 in assets/src/ (as music-N.mp3) and this script
+# makes a music-N.qoa beside it; `prep_music.sh N` makes it data/music.qoa.
 #
 #   assets/src/music-N.qoa  each assets/src/music-N.mp3 as 22.05 kHz mono QOA, loudness-normalised
 #   data/music.qoa          a copy of the default candidate's, which `make stage` puts beside main.elf

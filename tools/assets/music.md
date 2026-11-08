@@ -8,7 +8,8 @@ committed file, and what another version may change, are under "The tools", belo
 
 **Only `music-6` is in the tree.** The other five candidates' files (`music-1` to `music-5`, the
 `.mp3` as delivered and the `.qoa`) were removed at the owner's request at Review 3 (2026-11-08).
-They are in git at commit 42f162b (the tree before the removal). This file keeps all six as history:
+They were then removed from the repository's history too, before its first push, so git no longer
+holds them. This file keeps all six as history:
 the prompts, settings, jobs, hashes, costs and checks below describe them as they were.
 
 The objective checks in "The checks" were made on the ACE-Step three
@@ -177,11 +178,12 @@ loudness: loudnorm's measurement and gain, the resampler and the encoder are the
 
 ## Switching
 
-Only `music-6` is in `assets/src/`. To play another candidate, recover it from git first (a paid call
-is still not needed; the hashes above are the check that the recovered file is the delivered one):
+Only `music-6` is in `assets/src/`, and git no longer holds the others. To play another candidate,
+make it again from its settings above and save it as `assets/src/music-N.mp3`. The Sonilo ones are
+paid calls (142.57 credits each); the ACE-Step ones cost GPU time only. A remade file may not match
+the delivered one byte for byte: compare it with the hash above before trusting the figures here. Then:
 
 ```
-git show 42f162b:assets/src/music-3.mp3 > assets/src/music-3.mp3
 tools/assets/prep_music.sh 3     # music-3.qoa made; data/music.qoa from music-3 (every QOA remade, byte for byte)
 make stage                       # build/stage/meander/music.qoa
 ```
@@ -189,4 +191,4 @@ make stage                       # build/stage/meander/music.qoa
 then the PicoDeck MCP's `push_app(build/stage/meander)` (the install at `/apps/meander`). To change
 only the device's copy: `put_file(assets/src/music-3.qoa, /apps/meander/music.qoa)`. To make one the
 committed default, set `DEFAULT` in `prep_music.sh` (now 6), run it and commit `data/music.qoa` and the
-recovered files. Do not commit a switch by accident: `git status` shows `data/music.qoa` changed.
+new candidate's files. Do not commit a switch by accident: `git status` shows `data/music.qoa` changed.
