@@ -171,12 +171,12 @@ Every call to a paid service, as made: the tools append here (tools/assets/pixel
 
 ## Comfy Cloud ACE-Step 1.5 XL Turbo: music-1, music-2, music-3 (2026-11-07T22:32Z)
 
-- The music's three candidates: the prompt, settings, seeds, jobs and files are in `tools/assets/music.md`.
+- The music's three candidates (music-1 to music-3 were removed from the tree at Review 3, recoverable from commit 42f162b): the prompt, settings, seeds, jobs and files are in `tools/assets/music.md`.
 - Cost: no API credits (no paid API node); 54.36 GPU-seconds (20.72 + 16.72 + 16.92) of Comfy Cloud's GPU time.
 
 ## Comfy Cloud Sonilo `api_sonilo_t2m`: music-4, music-5, music-6 (2026-11-08T02:25Z)
 
 - Prompt: "Calm pastoral orchestral film score, instrumental. Warm legato strings, soft woodwinds with a gentle flute melody, clarinet and oboe, a soft French horn and light harp arpeggios. Slow and unhurried, about 72 BPM, in D major. Peaceful, serene and hopeful, like dawn over a quiet river valley, with a gentle gradual build and a clean, soft ending on a sustained major chord. No percussion, no vocals."
 - Settings: `{"duration": 210, "seed": [1, 2, 3], "save": "mp3 V0", "filename_prefix": "audio/meander_music_N"}` (jobs 8d971584-13e8-4eac-a48a-789653528c9f, 8eb9faeb-5417-495c-86fb-9d72f98ba20c, 74e0dbb4-21d4-45eb-8845-9aab361400c2; the owner approved the spend)
-- Files: `assets/src/music-4.mp3`, `assets/src/music-5.mp3`, `assets/src/music-6.mp3` (the owner chose music-6; `tools/assets/music.md`)
+- Files: `assets/src/music-4.mp3`, `assets/src/music-5.mp3`, `assets/src/music-6.mp3` (the owner chose music-6; music-4 and music-5 were removed from the tree at Review 3, recoverable from commit 42f162b; `tools/assets/music.md`)
 - Cost: 142.57 credits each, 427.71 in all (Comfy Cloud's billing feed, `api_usage_completed`)

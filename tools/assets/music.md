@@ -1,10 +1,16 @@
 # The music
 
-Six candidates for the run's music, made on Comfy Cloud and kept in `assets/src/` as delivered
-(`music-1.mp3` to `music-6.mp3`), each made into what the app plays by `prep_music.sh`
-(`music-1.qoa` to `music-6.qoa`): three from ACE-Step (1 to 3, below) and three from Sonilo (4 to 6,
+Six candidates for the run's music were made on Comfy Cloud, each kept as delivered and made into
+what the app plays by `prep_music.sh` (`music-1` to `music-6`): three from ACE-Step (1 to 3, below) and three from Sonilo (4 to 6,
 "Sonilo", below). **The app plays `music-6`**, the owner's pick by ear at Review 2 (2026-11-08); it is
-copied to `data/music.qoa`. The objective checks in "The checks" were made on the ACE-Step three
+copied to `data/music.qoa`.
+
+**Only `music-6` is in the tree.** The other five candidates' files (`music-1` to `music-5`, the
+`.mp3` as delivered and the `.qoa`) were removed at the owner's request at Review 3 (2026-11-08).
+They are in git at commit 42f162b (the tree before the removal). This file keeps all six as history:
+the prompts, settings, jobs, hashes, costs and checks below describe them as they were.
+
+The objective checks in "The checks" were made on the ACE-Step three
 before anyone had listened; they picked `music-3` as the default, and the owner's pick supersedes
 that.
 
@@ -154,13 +160,16 @@ ears and the owner's pick replaces it.
 
 ## Switching
 
-All six QOAs are in `assets/src/`, so switching needs no paid call:
+Only `music-6` is in `assets/src/`. To play another candidate, recover it from git first (a paid call
+is still not needed; the hashes above are the check that the recovered file is the delivered one):
 
 ```
-tools/assets/prep_music.sh 3     # data/music.qoa from music-3 (and every QOA remade, byte for byte)
+git show 42f162b:assets/src/music-3.mp3 > assets/src/music-3.mp3
+tools/assets/prep_music.sh 3     # music-3.qoa made; data/music.qoa from music-3 (every QOA remade, byte for byte)
 make stage                       # build/stage/meander/music.qoa
 ```
 
-then the PicoDeck MCP's `push_app(build/stage/meander, hidden="dev")`. To change only the device's
-copy: `put_file(assets/src/music-3.qoa, /apps/.dev/meander/music.qoa)`. To make one the committed
-default, set `DEFAULT` in `prep_music.sh` (now 6), run it and commit `data/music.qoa`.
+then the PicoDeck MCP's `push_app(build/stage/meander)` (the install at `/apps/meander`). To change
+only the device's copy: `put_file(assets/src/music-3.qoa, /apps/meander/music.qoa)`. To make one the
+committed default, set `DEFAULT` in `prep_music.sh` (now 6), run it and commit `data/music.qoa` and the
+recovered files. Do not commit a switch by accident: `git status` shows `data/music.qoa` changed.

@@ -93,16 +93,18 @@ tools/.venv/bin/python tools/assets/mesh_bake.py      # after naming a model in 
 ### The music
 
 Comfy Cloud made six candidates from one calm-orchestral prompt (210 s): three by ACE-Step 1.5 XL
-Turbo (free GPU time) and three by Sonilo (paid, 427.71 credits), kept in `assets/src/` as delivered
-(`music-1.mp3` to `music-6.mp3`). The app plays `music-6`, the owner's pick by ear.
+Turbo (free GPU time) and three by Sonilo (paid, 427.71 credits). The app plays `music-6`, the owner's
+pick by ear; it is the only one in the tree (`assets/src/music-6.mp3`). The other five were removed at
+Review 3 (2026-11-08) and are recoverable from git, commit 42f162b.
 `tools/assets/music.md` holds the prompts, the settings, the seeds, what each run used, the
 objective checks made on the first three, and the choice. `tools/assets/prep_music.sh` makes each into what the app
 plays, `assets/src/music-N.qoa`: mixed to mono, loudness-normalised to -16 LUFS (true peak at most
 -1.5 dBTP), resampled to 22.05 kHz and encoded as QOA (needs ffmpeg and `qoaconv`); it copies the
 default's to `data/music.qoa`, which is committed and which `make stage` puts beside `main.elf`. The
-same sources give the same files, byte for byte. To play another candidate:
+same sources give the same files, byte for byte. To play another candidate, recover it first:
 
 ```
+git show 42f162b:assets/src/music-3.mp3 > assets/src/music-3.mp3
 tools/assets/prep_music.sh 3    # data/music.qoa from music-3 (DEFAULT in the script, 6, is the default)
 make stage                      # then push_app(build/stage/meander, hidden="dev") as below
 ```
