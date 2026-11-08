@@ -1,10 +1,13 @@
 """The run and compare tools on the host, with no device and no pyserial: compare.py's exits,
-run_bench.py's median, directory layout and runs (over a fake device), and devserial.Device
-over a scripted port.
+secms.py's exact figures, run_bench.py's median, directory layout and runs (over a fake
+device), and devserial.Device over a scripted port.
 
 The fixture, tests/fixtures/results.json, is a real results.json from a full run on the device
-(firmware b6d6f68, 300 MHz). Each test derives what it needs from it. compare.py runs as the
-command it is, so its exit status is the one a script would see.
+(firmware b6d6f68, 300 MHz). Each test derives what it needs from it; the exact-figure tests
+give it frame times and a frames.csv to match. tests/fixtures/t20-review3/ is a real bench (three
+runs at 9d1f3c4, 300 MHz, with music: median.json, and each run's results.json and frames.csv,
+66 KB), the one the final figures came from. compare.py and secms.py run as the commands they
+are, so their exit status is the one a script would see.
 """
 import base64
 import json
@@ -276,6 +279,262 @@ def test_untrustworthy_median_exit2(tmp_path):
     rc, out = compare(a, m)
     assert rc == 2, out
     assert "river" in out
+
+
+# --- compare.py on frames.csv's exact figures ---------------------------------------------------
+
+BENCH = ROOT / "tests" / "fixtures" / "t20-review3"
+
+
+def fps_tenths(us):
+    """An fps in tenths as the app works it (src/stats.c's fps_tenths)."""
+    return (10000000 + us // 2) // us
+
+
+def frame_times(us=100000, **by_section):
+    """Every frame's time in us: `us`, or by_section's for that section's frames."""
+    times = [us] * base()["frames"]
+    for s in base()["sections"]:
+        if s["name"] in by_section:
+            for f in range(s["first_frame"], s["last_frame"] + 1):
+                times[f] = by_section[s["name"]]
+    return times
+
+
+def run_with(rdir, times):
+    """A run directory: frames.csv with these frame times, and results.json, the fixture with
+    every fps figure in tenths as the app works them from those times."""
+    d = base()
+
+    def put(fig, ts):
+        s, n = sorted(ts), len(ts)
+        fig["avg_fps"] = fps_tenths((sum(s) + n // 2) // n) / 10
+        fig["low98_fps"] = fps_tenths(s[min(n * 98 // 100, n - 1)]) / 10
+        fig["high_fps"] = fps_tenths(s[0]) / 10
+
+    put(d["overall"], times)
+    for s in d["sections"]:
+        put(s, times[s["first_frame"]:s["last_frame"] + 1])
+    write(rdir / "results.json", d)
+    (rdir / "frames.csv").write_text("frame,us\n" + "".join(f"{f},{us}\n" for f, us in enumerate(times)))
+    return rdir
+
+
+def bare(rdir, path):
+    """rdir's results.json alone, at path: no frames.csv beside it."""
+    return write(path, json.loads((rdir / "results.json").read_text()))
+
+
+def bench_of(out, descent_us):
+    """A run_bench.py output directory: a run per entry of descent_us, and its median.json."""
+    for n, us in enumerate(descent_us, 1):
+        rdir = run_with(run_bench().run_dir(out, n), frame_times(descent=us))
+        write(rdir / "run.json", dict({"run": n}, **DONE))
+    run_bench().summarise(out)
+    return out
+
+
+def tenths_notes(out):
+    """compare.py's note that it judged on results.json's tenths."""
+    return [line for line in out.splitlines() if line.startswith("note:") and "tenths" in line]
+
+
+# 10.210 fps against 9.965: a true -2.40%, which results.json's tenths show as 10.2 -> 10.0, -1.96%.
+FAST, SLOW = 97943, 100351
+
+
+def test_exact_slowdown_the_tenths_hide_exit1(tmp_path):
+    a = run_with(tmp_path / "a", frame_times(descent=FAST))
+    b = run_with(tmp_path / "b", frame_times(descent=SLOW))
+    assert section(json.loads((b / "results.json").read_text()), "descent")["avg_fps"] == 10.0
+    rc, out = compare(a, b)
+    assert rc == 1, out
+    assert "SLOWDOWN: descent avg fps -2.40%" in out, out
+    assert "10.210" in out and "9.965" in out, out   # the exact figures, to the third decimal
+    assert not tenths_notes(out), out
+    # The same two results.json alone are judged on their tenths, and say so: -1.96%, no slowdown.
+    rc, out = compare(bare(a, tmp_path / "a.json"), bare(b, tmp_path / "b.json"))
+    assert rc == 0, out
+    assert "-2.0%" in out and len(tenths_notes(out)) == 1, out
+
+
+def test_exact_change_the_tenths_overstate_exit0(tmp_path):
+    """10.260 fps against 10.096: a true -1.60%, which the tenths show as 10.3 -> 10.1, -1.94%."""
+    a = run_with(tmp_path / "a", frame_times(descent=97466))
+    b = run_with(tmp_path / "b", frame_times(descent=99049))
+    rc, out = compare(a, b)
+    assert rc == 0, out
+    assert "-1.60%" in out, out
+    # Under a 1.8% threshold the exact figure still passes, where the tenths alone would not.
+    rc, out = compare(a, b, "--threshold", "1.8")
+    assert rc == 0, out
+    rc, out = compare(bare(a, tmp_path / "a.json"), bare(b, tmp_path / "b.json"), "--threshold", "1.8")
+    assert rc == 1, out
+    assert "SLOWDOWN: descent avg fps -1.9%" in out, out
+
+
+def test_tenths_fallback_says_so(tmp_path):
+    a, b = pair(tmp_path)
+    rc, out = compare(a, b)
+    assert rc == 0, out
+    notes = tenths_notes(out)
+    assert len(notes) == 1 and "frames.csv" in notes[0], out
+    # One side with frames.csv is not enough: both are judged on their tenths, and the note
+    # names the side without. (The fixture's run is slower than these frame times.)
+    run = run_with(tmp_path / "run", frame_times(us=70000))
+    rc, out = compare(a, run)
+    assert rc == 0, out
+    notes = tenths_notes(out)
+    assert len(notes) == 1 and str(a) in notes[0] and str(run) not in notes[0], out
+
+
+def test_tenths_fallback_still_flags_a_slowdown(tmp_path):
+    def slower(d):
+        section(d, "flowers")["avg_fps"] = 7.4 * 0.9
+
+    a, b = pair(tmp_path, slower)
+    rc, out = compare(a, b)
+    assert rc == 1, out
+    assert "SLOWDOWN: flowers avg fps -10.0%" in out and len(tenths_notes(out)) == 1, out
+
+
+def test_exact_bench_takes_the_median_of_its_runs(tmp_path):
+    a = bench_of(tmp_path / "a", [FAST, FAST, FAST])
+    rc, out = compare(a, bench_of(tmp_path / "slow", [SLOW, FAST, SLOW]))
+    assert rc == 1, out
+    assert "SLOWDOWN: descent avg fps -2.40%" in out, out
+    # One slow run of three: the median is the fast runs'.
+    rc, out = compare(a, bench_of(tmp_path / "fast", [FAST, SLOW, FAST]))
+    assert rc == 0, out
+    assert not tenths_notes(out), out
+
+
+def test_bench_run_without_frames_csv_falls_back(tmp_path):
+    a = bench_of(tmp_path / "a", [FAST, FAST])
+    b = bench_of(tmp_path / "b", [SLOW, SLOW])
+    (b / "run-2" / "frames.csv").unlink()
+    rc, out = compare(a, b)
+    assert rc == 0, out             # the tenths: -1.96%
+    notes = tenths_notes(out)
+    assert len(notes) == 1 and "run-2" in notes[0], out
+
+
+@pytest.mark.parametrize("damage", ["other times", "frame missing", "not numbers"])
+def test_frames_csv_not_its_results_exit2(tmp_path, damage):
+    """A frames.csv that is there but doesn't belong to its results.json is refused."""
+    a = run_with(tmp_path / "a", frame_times(descent=FAST))
+    b = run_with(tmp_path / "b", frame_times(descent=FAST))
+    csv_path = b / "frames.csv"
+    lines = csv_path.read_text().splitlines()
+    if damage == "other times":
+        run_with(tmp_path / "other", frame_times(descent=SLOW))
+        csv_path.write_text((tmp_path / "other" / "frames.csv").read_text())
+    elif damage == "frame missing":
+        csv_path.write_text("\n".join(lines[:300] + lines[301:]) + "\n")
+    else:
+        csv_path.write_text("\n".join(lines[:5] + ["5,fast"] + lines[6:]) + "\n")
+    rc, out = compare(a, b)
+    assert rc == 2, out
+    assert "NOT COMPARABLE" in out and str(csv_path) in out, out
+
+
+def test_bench_run_results_broken_exit2(tmp_path):
+    """A bench run's own results.json is read for its sections and checked against its
+    frames.csv: a broken one is refused, never a crash (which would exit 1, a "slowdown")."""
+    a = bench_of(tmp_path / "a", [FAST, FAST])
+    b = bench_of(tmp_path / "b", [FAST, FAST])
+    run = json.loads((b / "run-2" / "results.json").read_text())
+    run["overall"]["high_fps"] = float("nan")
+    write(b / "run-2" / "results.json", run)
+    rc, out = compare(a, b)
+    assert rc == 2 and "run-2" in out and "Traceback" not in out, out
+    run["overall"]["high_fps"] = 10.2
+    run["sections"].pop()
+    write(b / "run-2" / "results.json", run)
+    rc, out = compare(a, b)
+    assert rc == 2 and "run-2" in out and "Traceback" not in out, out
+
+
+def test_refusals_hold_with_frames_csv(tmp_path):
+    """Exit 2 still wins when both sides have frames.csv."""
+    a = run_with(tmp_path / "a", frame_times(descent=FAST))
+    b = run_with(tmp_path / "b", frame_times(descent=SLOW))
+    d = json.loads((b / "results.json").read_text())
+    d["firmware"]["clock_khz"] = 200000
+    write(b / "results.json", d)
+    rc, out = compare(a, b)
+    assert rc == 2, out
+    rc, out = compare(a, b, "--ignore-clock")
+    assert rc == 1, out
+
+
+def test_real_bench_against_itself_exit0():
+    rc, out = compare(BENCH, BENCH)
+    assert rc == 0, out
+    assert "10.214" in out and "+0.00%" in out and not tenths_notes(out), out
+
+
+# --- secms.py ---------------------------------------------------------------------------------
+
+def secms(*args):
+    out = subprocess.run([sys.executable, str(TOOLS / "secms.py"), *map(str, args)],
+                         capture_output=True, text=True)
+    return out.returncode, out.stdout + out.stderr
+
+
+def secms_rows(out):
+    """{section: (avg fps, 98% low, high)} as secms.py printed them."""
+    rows = {}
+    for line in out.splitlines():
+        cells = line.split()
+        if len(cells) >= 6 and cells[0] in ("overall", *(s["name"] for s in base()["sections"])):
+            rows[cells[0]] = tuple(cells[3:6])
+    return rows
+
+
+def test_secms_reproduces_the_recorded_figures():
+    """The final bench's exact avg fps, as the ledger and task 20 recorded them (secms2.py, the
+    runs' mean, which is their median to the third decimal here)."""
+    rc, out = secms(BENCH)
+    assert rc == 0, out
+    rows = secms_rows(out)
+    assert {k: v[0] for k, v in rows.items()} == {
+        "overall": "10.300", "overlook": "11.915", "descent": "10.214", "river": "10.754",
+        "pines": "10.796", "meadow": "9.795", "flowers": "8.959"}, out
+    assert "10.215 / 10.214 / 10.214" in out, out    # descent, run by run
+    # The 98% low and high agree with median.json's tenths.
+    m = json.loads((BENCH / "median.json").read_text())
+    for name, fig in [("overall", m["overall"]), *[(s["name"], s) for s in m["sections"]]]:
+        assert abs(float(rows[name][1]) - fig["low98_fps"]) <= 0.05, (name, rows[name])
+        assert abs(float(rows[name][2]) - fig["high_fps"]) <= 0.05, (name, rows[name])
+
+
+def test_secms_one_run():
+    rc, out = secms(BENCH / "run-2")
+    assert rc == 0, out
+    assert secms_rows(out)["descent"][0] == "10.214", out
+    rc, out = secms(BENCH / "run-2" / "results.json")
+    assert rc == 0 and secms_rows(out)["descent"][0] == "10.214", out
+
+
+def test_secms_arithmetic():
+    """avg is frames over time; the 98% low is the sorted frame at floor(0.98 n), clamped; high
+    the fastest frame."""
+    import secms as module
+    times = list(range(100001, 100101))        # 100 frames, 100,001 to 100,100 us
+    f = module.figures(times)
+    assert f["avg_fps"] == pytest.approx(100 * 1e6 / sum(times))
+    assert f["low98_fps"] == pytest.approx(1e6 / 100099)
+    assert f["high_fps"] == pytest.approx(1e6 / 100001)
+    assert module.figures([90000])["low98_fps"] == pytest.approx(1e6 / 90000)
+    assert module.tenths([97943] * 3) == {"avg_fps": 102, "low98_fps": 102, "high_fps": 102}
+
+
+def test_secms_refuses_what_is_not_a_run(tmp_path):
+    assert secms(tmp_path)[0] == 2
+    a = write(tmp_path / "a.json", base())
+    rc, out = secms(a)
+    assert rc == 2 and "frames.csv" in out, out
 
 
 # --- run_bench.py's median and its directory layout ------------------------------------------

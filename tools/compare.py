@@ -13,11 +13,20 @@ change in percent, and each section's fingerprint. Exits with the highest of:
   2  Not comparable, or not to be trusted: a different app_version, frames or clock_khz (unless
      --ignore-clock), music on one and not the other, different sections; or either side
      interrupted, overflowing, a dev run or on low power, a median that run_bench.py marked
-     untrustworthy, or a file that isn't a results file.
+     untrustworthy, a file that isn't a results file, or a frames.csv that doesn't belong to its
+     results.json.
   1  A slowdown: B's avg or 98% low fps under A's by more than the threshold, in the whole run or
      any section. Or a changed fingerprint (the frames drawn differ, so the work differs), unless
      --ignore-fingerprints.
   0  No slowdown.
+
+The figures judged are exact, from frames.csv (secms.py's arithmetic), when both sides have one:
+a run's is beside its results.json; a bench's are its runs', each run's figures worked out and
+then the median taken, as median.json takes it. results.json's figures are tenths of an fps,
+display precision: about 1% at these frame rates, so a real 2.4% loss can show as 1.96% and a
+1.6% one as 1.94%. When a side has no frames.csv (a results.json on its own, or a run without
+one), both sides are judged on their tenths, and a note says so. Exact figures print to the
+third decimal, tenths as before.
 
 --ignore-clock is for checking that a slower run is flagged (run_bench.py --clock).
 battery_pct may be null (the battery wasn't read): it is shown, never compared.
@@ -30,12 +39,15 @@ import math
 import sys
 from pathlib import Path
 
+import secms
+
 # Set from five full runs of one build on the device (meander 4a9f7e6, firmware b6d6f68, 300 MHz,
 # 2026-11-07), compared pairwise: every avg and 98% low figure, overall and in each section, was
-# the same in all five (exact avg fps from frames.csv within 0.015%). So the largest same-build
-# difference compare.py can see is a figure sitting on a rounding boundary stepping one tenth of
-# an fps (descent's avg was 0.016% from one): at most 1.5% for these figures (river's 98% low, 6.7).
-# 2% stays just above one tenth for every figure down to 5 fps; layout's 2-3% still shows.
+# the same in all five, and the exact avg fps from frames.csv within 0.015%. On the exact figures
+# 2% is far above that; on the tenths, the largest same-build difference is a figure on a rounding
+# boundary stepping one tenth of an fps (descent's avg was 0.016% from one): at most 1.5% for these
+# figures (river's 98% low, 6.7). 2% stays just above one tenth for every figure down to 5 fps;
+# layout's 2-3% still shows.
 DEFAULT_THRESHOLD = 2.0
 
 FIGURES = (("avg_fps", "avg"), ("low98_fps", "98% low"))
@@ -48,14 +60,9 @@ class NotResults(Exception):
 
 def load(arg):
     """(results, the file read) for a compare.py argument."""
-    path = Path(arg)
-    if path.is_dir():
-        for name in ("median.json", "results.json"):
-            if (path / name).is_file():
-                path = path / name
-                break
-        else:
-            raise NotResults(f"{arg}: no median.json or results.json in it")
+    path = secms.results_path(arg)
+    if path is None:
+        raise NotResults(f"{arg}: no median.json or results.json in it")
     try:
         data = json.loads(path.read_text())
     except (OSError, ValueError) as e:
@@ -130,17 +137,35 @@ def change(fa, fb):
     return (fb - fa) / fa * 100.0
 
 
-def table(a, b):
-    """(rows to print, slowdowns as (where, figure, change), changed fingerprints)."""
+def exact_figures(a, path_a, b, path_b):
+    """(A's, B's) exact figures by section name, from frames.csv (secms.exact), and None; or
+    None and why not, when a side has no frames.csv. Raises NotResults for a frames.csv that is
+    there but broken or not its results.json's."""
+    out, why = [], []
+    for side, data, path in (("A", a, path_a), ("B", b, path_b)):
+        try:
+            _, figs, reason = secms.exact(path, data)
+        except secms.FramesError as e:
+            raise NotResults(str(e)) from None
+        out.append(figs)
+        if reason:
+            why.append(f"{side}: {reason}")
+    return (None, "; ".join(why)) if why else (tuple(out), None)
+
+
+def table(a, b, exact=None):
+    """(rows to print, changed fingerprints). exact: (A's, B's) exact figures by section name,
+    judged in place of the results' tenths; None for the tenths."""
     rows, figures = [], [("overall", a["overall"], b["overall"])]
     by_name = {s["name"]: s for s in b["sections"]}
     figures += [(s["name"], s, by_name[s["name"]]) for s in a["sections"] if s["name"] in by_name]
     changed = []
     for name, fa, fb in figures:
         row = [name]
+        va, vb = (exact[0][name], exact[1][name]) if exact else (fa, fb)
         for key, _ in FIGURES:
-            c = change(fa[key], fb[key])
-            row.append((float(fa[key]), float(fb[key]), c))
+            c = change(va[key], vb[key])
+            row.append((float(va[key]), float(vb[key]), c))
         if "fingerprint" in fa:
             same = fa["fingerprint"] == fb["fingerprint"]
             row.append("same" if same else f"CHANGED {fa['fingerprint']} -> {fb['fingerprint']}")
@@ -152,22 +177,29 @@ def table(a, b):
     return rows, changed
 
 
-def slowdowns(rows, threshold):
+def slowdowns(rows, threshold, exact=False):
     out = []
     for name, *figs, _ in rows:
         for (key, label), (_, _, c) in zip(FIGURES, figs):
             if -c > threshold + 1e-9:
-                out.append(f"{name} {label} fps {c:+.1f}%")
+                pct = f"{c:+.2f}" if exact else f"{c:+.1f}"
+                out.append(f"{name} {label} fps {pct}%")
     return out
 
 
-def print_table(rows):
+def print_table(rows, exact=False):
+    """The figures: exact ones to the third decimal and their change to the second; tenths as
+    they always printed."""
+    w, places, cp = (7, 3, 2) if exact else (6, 2, 1)
+
     def cell(f):
         fa, fb, c = f
-        return f"{fa:6.2f} {fb:6.2f} {c:+6.1f}%"
+        return f"{fa:{w}.{places}f} {fb:{w}.{places}f} {c:+{cp + 5}.{cp}f}%"
 
-    print(f"{'':10} {'avg fps':^22}   {'98% low fps':^22}   fingerprint")
-    print(f"{'':10} {'A':>6} {'B':>6} {'change':>7}   {'A':>6} {'B':>6} {'change':>7}")
+    span = 2 * w + cp + 9
+    print(f"{'':10} {'avg fps':^{span}}   {'98% low fps':^{span}}   fingerprint")
+    head = f"{'A':>{w}} {'B':>{w}} {'change':>{cp + 6}}"
+    print(f"{'':10} {head}   {head}")
     for name, avg, low, fp in rows:
         print(f"{name:10} {cell(avg)}   {cell(low)}   {fp}")
 
@@ -192,18 +224,29 @@ def main(argv=None):
         print(f"NOT COMPARABLE: {e}")
         return NOT_COMPARABLE
 
+    try:
+        exact, no_exact = exact_figures(a, path_a, b, path_b)
+    except NotResults as e:
+        print(f"NOT COMPARABLE: {e}")
+        return NOT_COMPARABLE
+
     print(f"A: {path_a}\n   {describe(a)}")
     print(f"B: {path_b}\n   {describe(b)}")
     problems, notes = not_comparable(a, b, args.ignore_clock)
-    rows, changed = table(a, b)
+    rows, changed = table(a, b, exact)
     print()
-    print_table(rows)
+    if exact:
+        print("Exact figures, from frames.csv (a bench's: the median of its runs').")
+    print_table(rows, exact is not None)
     print()
+    if no_exact:
+        notes.insert(0, f"judged on results.json's tenths of an fps (display precision), not "
+                        f"frames.csv's exact figures: {no_exact}")
     for n in notes:
         print(f"note: {n}")
 
     status = SAME
-    slow = slowdowns(rows, args.threshold)
+    slow = slowdowns(rows, args.threshold, exact is not None)
     for s in slow:
         print(f"SLOWDOWN: {s} (threshold {args.threshold:g}%)")
         status = SLOWER

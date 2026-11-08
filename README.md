@@ -37,6 +37,7 @@ opaque ribbons instead: near water there would show the pale sky low down and lo
 | `tools/hostcheck/check.c` | Runs the file through PicoDeck's real renderer on the host |
 | `tools/run_bench.py`, `tools/devserial.py` | Runs the app on the device, unattended, and takes the median |
 | `tools/compare.py` | Compares two results: did a build get slower? |
+| `tools/secms.py` | A run's or a bench's exact fps, overall and by section, from `frames.csv` |
 
 ```
 pip install -r tools/requirements.txt
@@ -174,8 +175,12 @@ stop it, so a launch that does not complete leaves none:
   background. A reflecting frame's two scenes count together, in the stages and in `tris_avg`,
   `sprites_avg` and `pixels_avg`. A section covers only the frames run in it, and its `fingerprint`
   is the CRC-32 of its first and last frame's back-buffer CRCs, taken before the present and off the
-  clock. `battery_pct` is `null` when the battery has not been read yet.
-- `frames.csv`: `frame,us`, then a line per frame.
+  clock. `battery_pct` is `null` when the battery has not been read yet. Its fps and ms figures
+  are in tenths: display precision, what the screen shows. At 9-12 fps a tenth is about 1%, so a
+  real 2.4% loss can show as 1.96%; `frames.csv` holds the exact figures (below).
+- `frames.csv`: `frame,us`, then a line per frame: the frame number and its time in us, which
+  every figure in `results.json` comes from. `tools/secms.py` works out the exact ones, and
+  `tools/compare.py` judges on those.
 
 A frame over 2 s, or a `sys->poll()` over 500 ms (the system menu opens inside it), marks the run
 `"interrupted": true`; it still finishes and writes. The app logs `MEANDER done` once the files are
@@ -207,7 +212,8 @@ pip install -r tools/requirements.txt
 make stage    # then the PicoDeck MCP's push_app(build/stage/meander): installs /apps/meander; the launcher lists it (it reads `app.json` at boot or at an app's exit, so a first install shows after a reboot). Meander is still not in the store
 python3 tools/run_bench.py --device /dev/serial/by-id/<PicoDeck device> --runs 3 --out build/bench/a
 python3 tools/compare.py build/bench/a build/bench/b
-python3 -m pytest tests/test_compare.py    # both scripts' logic, no device
+python3 tools/secms.py build/bench/a          # the exact fps, run by run and the median
+python3 -m pytest tests/test_compare.py       # the three scripts' logic, no device
 ```
 
 `tools/run_bench.py` runs the app installed at `/apps/meander` (launched by its id, `net.picodeck.meander`) unattended. Each run reboots the
@@ -241,4 +247,21 @@ change from A, and each section's fingerprint. Exit 0: no slowdown. Exit 1: B sl
 than the threshold in either figure, overall or in any section, or a changed fingerprint (unless
 `--ignore-fingerprints`). Exit 2, which wins: not comparable or not to be trusted (a different app
 version, frame count or clock, music on one side only, either side interrupted, overflowing, a dev
-run, on low power, or an untrustworthy median). `--ignore-clock` allows the clock to differ.
+run, on low power, an untrustworthy median, or a `frames.csv` that doesn't belong to its
+`results.json`). `--ignore-clock` allows the clock to differ.
+
+compare.py judges on the exact figures from `frames.csv` when both sides have one: a run's is
+beside its `results.json`; for a bench, each run's figures are worked out from its own `frames.csv`
+and then the median of the runs taken, as `median.json` takes it. It prints them to the third
+decimal. When a side has only a `results.json` (no `frames.csv` beside it, or a bench run without
+one), both sides are judged on `results.json`'s tenths, as before, and a `note:` line says so; at
+these frame rates the tenths can pass a real 2.4% loss (shown as 1.96%) or show a 1.6% one as
+1.94%.
+
+`tools/secms.py PATH...` prints those exact figures for a run or a bench (the same arguments as
+compare.py): each section's frames, avg ms, avg fps, 98% low and high, to the third decimal, and
+for a bench each run's avg fps and the median. The arithmetic is the app's (`src/stats.c`),
+unrounded: avg fps is the frames over their total time; the 98% low is 1e6 over the sorted frame
+time at floor(0.98 n), clamped to the slowest; high is 1e6 over the fastest. compare.py uses its
+functions, so there is one implementation. A `frames.csv` whose frame count or tenths, worked out
+as the app works them, differ from its `results.json` is refused (exit 2).
