@@ -1,12 +1,14 @@
 # The music
 
-Three candidates for the run's music, made on Comfy Cloud, kept in `assets/src/` as delivered
-(`music-1.mp3` to `music-3.mp3`), each made into what the app plays by `prep_music.sh`
-(`music-1.qoa` to `music-3.qoa`). The default, `music-3`, is copied to `data/music.qoa`; the choice
-is the owner's at Review 2 (below, "Switching"). The checks that picked the default are objective
-only: nobody has listened to these files.
+Six candidates for the run's music, made on Comfy Cloud and kept in `assets/src/` as delivered
+(`music-1.mp3` to `music-6.mp3`), each made into what the app plays by `prep_music.sh`
+(`music-1.qoa` to `music-6.qoa`): three from ACE-Step (1 to 3, below) and three from Sonilo (4 to 6,
+"Sonilo", below). **The app plays `music-6`**, the owner's pick by ear at Review 2 (2026-11-08); it is
+copied to `data/music.qoa`. The objective checks in "The checks" were made on the ACE-Step three
+before anyone had listened; they picked `music-3` as the default, and the owner's pick supersedes
+that.
 
-## How they were made (2026-11-07, 22:32-22:33 UTC)
+## ACE-Step: how they were made (2026-11-07, 22:32-22:33 UTC)
 
 Comfy Cloud's template `audio_ace_step1_5_xl_turbo` (ACE-Step 1.5 XL Turbo, text to music), run three
 times with one prompt and three seeds. The brief named it or Sonilo (`api_sonilo_t2m`) to start with.
@@ -47,7 +49,7 @@ written: that ran to 22:00 UTC). Nothing was regenerated.
 takes about 178 s on the device (`t16-music`), and the results screen's fade ends the music by about
 182 s, so a run never reaches the track's last half minute and never loops it (`stream_loops` 0).
 
-## The QOA files (`tools/assets/prep_music.sh`)
+## ACE-Step: the QOA files (`tools/assets/prep_music.sh`)
 
 Mono (the mean of the channels), measured by ffmpeg's loudnorm, gained to -16 LUFS with the true
 peak at most -1.5 dBTP, resampled to 22,050 Hz, encoded by `qoaconv`: 1,873,928 B each. loudnorm
@@ -60,7 +62,7 @@ applies one gain to the whole track where the peaks allow it (linear) and rides 
 | `music-2.qoa` | -30.49 LUFS | -16.46 LUFS | -3.13 -> -1.50 dBTP | dynamic |
 | `music-3.qoa` | -23.25 LUFS | -15.97 LUFS | -10.72 -> -3.44 dBTP | linear |
 
-## The checks, and the default
+## ACE-Step: the checks, and the default they picked (history)
 
 Each file decoded by ffmpeg to mono at 22,050 Hz (for a QOA, what the device plays). Silences: 50 ms
 windows under -50 dBFS for at least 0.5 s. Clipping: samples at full scale. Loudness and true peak:
@@ -89,7 +91,7 @@ a spectrogram of each QOA.
 | Spectrogram | block chords, changed every 6.6 s with hard edges | a held drone; a struck, bell-like note near 1.1 kHz at 82, 95, 108, 121 and 133 s, 30 dB over its band | held chords; from 108 s two chords alternate every 6.6 s with soft low swells |
 
 None clips, none has a long silence inside the run's 182 s, none has a sub-bass or drum-led low end,
-and all are well under the drum-led track's percussive share. **The default is `music-3`:**
+and all are well under the drum-led track's percussive share. **These checks picked `music-3` as the default (history; superseded by the owner's pick of `music-6`):**
 
 - The only one normalised with one gain, so its own build (-22.3 to -18.6 dBFS over the first
   90 s) is kept as made; the other two needed loudnorm's dynamic mode, `music-2` 14 dB of it.
@@ -106,15 +108,59 @@ Against it: `music-3` is the most static of the three (an LRA of 3.1 LU as deliv
 is mostly in the first minute and a half, and from 108 s it rocks between two chords. Whether that
 is calm or dull needs ears.
 
-## Switching
+## Sonilo (2026-11-08, about 02:25-02:28 UTC)
 
-All three QOAs are in `assets/src/`, so switching needs no paid call:
+At Review 2 the owner listened to the ACE-Step three and asked for Sonilo candidates. Comfy Cloud's
+template `api_sonilo_t2m` (a paid partner API node), one batch of three runs. The owner approved the
+spend himself, in the session, for three tracks.
+
+| Setting | Value |
+|---|---|
+| Node 726 `SoniloTextToMusic` `duration` | 210 |
+| Node 726 `seed` | 1, 2, 3 for `music-4` to `music-6` |
+| Node 728 `SaveAudioAdvanced` | mp3, V0, `filename_prefix` `audio/meander_music_N` |
+
+The prompt (node 726):
 
 ```
-tools/assets/prep_music.sh 2     # data/music.qoa from music-2 (and every QOA remade, byte for byte)
+Calm pastoral orchestral film score, instrumental. Warm legato strings, soft woodwinds with a gentle flute melody, clarinet and oboe, a soft French horn and light harp arpeggios. Slow and unhurried, about 72 BPM, in D major. Peaceful, serene and hopeful, like dawn over a quiet river valley, with a gentle gradual build and a clean, soft ending on a sustained major chord. No percussion, no vocals.
+```
+
+| File | Job (prompt id) | Delivered | sha256 (MP3) | sha256 (QOA, 1,874,144 B) |
+|---|---|---|---|---|
+| `music-4.mp3` | 8d971584-13e8-4eac-a48a-789653528c9f | 210.02 s, 44.1 kHz stereo MP3 | d72ef15e0e0926bf727ea32cae03a23ab3d20c752d6ae87d2f38130f2b86df08 | c2aaaf0e3da185b2ea7060164f4d70bc174a64f694fe8d6991c70b74fc16f45a |
+| `music-5.mp3` | 8eb9faeb-5417-495c-86fb-9d72f98ba20c | 210.02 s, 44.1 kHz stereo MP3 | 2935413be6365b7ac8d04c796ea25ff5ddbb0d1993b8486dfdae789c8b41664b | 9a702ed385d9633a00488b0155ec4fc8b77f61bdfc41db191ccaca1a59b95b1d |
+| `music-6.mp3` | 74e0dbb4-21d4-45eb-8845-9aab361400c2 | 210.02 s, 44.1 kHz stereo MP3 | 6576cc06da1bf457690d8d0a742b52308db38be797b1d724d529e4cb4059cc39 | 5ba4799a82fbb3ddcf7277f835993f8974809919a790e9d7017b9aaa070ad9d9 |
+
+**Cost:** 142.57 credits each, 427.71 in all (Comfy Cloud's billing feed, `api_usage_completed`).
+Nothing was regenerated.
+
+`prep_music.sh` on them (the script's own output; the same QOA settings as above):
+
+| | measured (mono) | normalised | true peak | mode |
+|---|---|---|---|---|
+| `music-4.qoa` | -17.97 LUFS | -16.00 LUFS | -2.36 -> -1.50 dBTP | dynamic |
+| `music-5.qoa` | -18.16 LUFS | -15.97 LUFS | -2.75 -> -1.50 dBTP | dynamic |
+| `music-6.qoa` | -18.13 LUFS | -16.09 LUFS | -2.54 -> -1.50 dBTP | dynamic |
+
+The ACE-Step objective checks above were not repeated on these.
+
+## The choice
+
+At Review 2 (2026-11-08) the owner heard `music-6` on the device's speaker and `music-4` and
+`music-5` on his computer, and chose `music-6`: "Music's good, lets go with 6". `data/music.qoa` is
+`music-6.qoa` (5ba4799a...). The ACE-Step checks above picked `music-3`; that was a guess without
+ears and the owner's pick replaces it.
+
+## Switching
+
+All six QOAs are in `assets/src/`, so switching needs no paid call:
+
+```
+tools/assets/prep_music.sh 3     # data/music.qoa from music-3 (and every QOA remade, byte for byte)
 make stage                       # build/stage/meander/music.qoa
 ```
 
 then the PicoDeck MCP's `push_app(build/stage/meander, hidden="dev")`. To change only the device's
-copy: `put_file(assets/src/music-2.qoa, /apps/.dev/meander/music.qoa)`. To make one the committed
-default, set `DEFAULT` in `prep_music.sh`, run it and commit `data/music.qoa`.
+copy: `put_file(assets/src/music-3.qoa, /apps/.dev/meander/music.qoa)`. To make one the committed
+default, set `DEFAULT` in `prep_music.sh` (now 6), run it and commit `data/music.qoa`.

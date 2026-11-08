@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Makes the music the app plays from the candidates Comfy Cloud generated (tools/assets/music.md):
+# Makes the music the app plays from the candidates Comfy Cloud generated (ACE-Step 1-3, Sonilo 4-6) (tools/assets/music.md):
 #   assets/src/music-N.qoa  each assets/src/music-N.mp3 as 22.05 kHz mono QOA, loudness-normalised
 #   data/music.qoa          a copy of the default candidate's, which `make stage` puts beside main.elf
 #
@@ -15,7 +15,7 @@
 # QOA but has no encoder). The same inputs give the same files, byte for byte.
 set -euo pipefail
 
-DEFAULT=3  # the candidate picked by the objective checks in tools/assets/music.md
+DEFAULT=6  # the owner's pick, by ear (tools/assets/music.md)
 
 here="$(cd "$(dirname "$0")/../.." && pwd)"
 src="$here/assets/src"
