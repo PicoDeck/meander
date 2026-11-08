@@ -106,7 +106,7 @@ same sources give the same files, byte for byte. To play another candidate, reco
 ```
 git show 42f162b:assets/src/music-3.mp3 > assets/src/music-3.mp3
 tools/assets/prep_music.sh 3    # data/music.qoa from music-3 (DEFAULT in the script, 6, is the default)
-make stage                      # then push_app(build/stage/meander, hidden="dev") as below
+make stage                      # then push_app(build/stage/meander) as below
 ```
 
 ## The app
@@ -204,13 +204,13 @@ faded out` when the fade on the results screen ends. On the device a native app'
 
 ```
 pip install -r tools/requirements.txt
-make stage    # then the PicoDeck MCP's push_app(build/stage/meander, hidden="dev")
+make stage    # then the PicoDeck MCP's push_app(build/stage/meander): installs /apps/meander; the launcher lists it (it reads `app.json` at boot or at an app's exit, so a first install shows after a reboot). Meander is still not in the store
 python3 tools/run_bench.py --device /dev/serial/by-id/<PicoDeck device> --runs 3 --out build/bench/a
 python3 tools/compare.py build/bench/a build/bench/b
 python3 -m pytest tests/test_compare.py    # both scripts' logic, no device
 ```
 
-`tools/run_bench.py` runs the app staged at `/apps/.dev/meander` unattended. Each run reboots the
+`tools/run_bench.py` runs the app installed at `/apps/meander` (launched by its id, `net.picodeck.meander`) unattended. Each run reboots the
 device (a fresh heap), reads the boot log for 25 s, checks it is at the launcher, launches, and then
 only listens until `MEANDER done` or `MEANDER write failed` (or 8 minutes), because a dev command
 stalls a running app. Then one `audiostat` for the underruns, both files pulled, and `exit`. It

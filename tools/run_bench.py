@@ -3,15 +3,15 @@
 
     run_bench.py --device /dev/serial/by-id/<PicoDeck device> [--runs 3] [--out DIR] [--clock KHZ]
 
-The app must be staged at /apps/.dev/meander (`make stage`, then the PicoDeck MCP's
-push_app(build/stage/meander, hidden="dev")), with no dev.json in its data folder. This script
+The app must be staged at /apps/meander (`make stage`, then the PicoDeck MCP's
+push_app(build/stage/meander); the launcher lists it after a reboot), with no dev.json in its data folder. This script
 must hold the serial port alone: stop anything else holding it first (the MCP: stop_log_capture,
 and no MCP device calls while this runs). It refuses to start if another program has it open.
 
 Each run:
   1. `reboot` (a fresh heap), then read the boot log for --boot-wait seconds from the reboot and
      wait for the launcher (`status`).
-  2. `launch .dev/meander`, then listen, sending nothing (a dev command stalls a running app),
+  2. `launch net.picodeck.meander` (the app's id: the most specific name a listed app has), then listen, sending nothing (a dev command stalls a running app),
      until the app logs `MEANDER done` or `MEANDER write failed`, or 8 minutes pass.
   3. `audiostat` once (the audio underruns since boot), pull results.json and frames.csv, `exit`.
 
@@ -45,8 +45,9 @@ from pathlib import Path
 import devserial
 
 ROOT = Path(__file__).resolve().parent.parent
-APP = ".dev/meander"
-APP_DIR = "/apps/.dev/meander"
+APP = "meander"
+APP_ID = "net.picodeck.meander"  # what `launch` is given: ids are matched first, before names and directories
+APP_DIR = "/apps/meander"
 APP_JSON = f"{APP_DIR}/app.json"
 DATA = "/data/net.picodeck.meander"
 FILES = ("results.json", "frames.csv")
@@ -283,7 +284,7 @@ def restore(dev, original, out):
 
 def timed_run(dev, rec, timeout):
     """Launches the app and listens until its last line. Returns how the run ended."""
-    line = dev.command(f"launch {APP}", lambda l: "Launching app" in l or "Error: app" in l, 10.0)
+    line = dev.command(f"launch {APP_ID}", lambda l: "Launching app" in l or "Error: app" in l, 10.0)
     if line is None or "Launching app" not in line:
         rec["detail"] = line or "no reply to launch"
         return "launch failed"

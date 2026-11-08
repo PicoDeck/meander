@@ -496,7 +496,7 @@ class FakeDevice:
         self.sent.append(cmd)
         if cmd.startswith("launch "):
             self.app = "Meander"
-            return "[DEV] Launching app from /apps/.dev: meander (Meander)"
+            return "[DEV] Launching app by ID: net.picodeck.meander (Meander)"
         if cmd == "audiostat":
             return "[DEV] Audio: window_ms=1 stream_underruns=0 mp3_underruns=0 voices=0 sys_khz=300000"
         if cmd == "exit":
@@ -574,6 +574,8 @@ def test_bench_runs(tmp_path, fake_device):
     assert not any(s.startswith("put ") for s in sent)    # no --clock: app.json untouched
     m = json.loads((out / "median.json").read_text())
     assert m["trustworthy"] and m["median_of"] == 2 and m["clock_requested_khz"] == 300000
+    # A listed app is launched by its id: a directory or display name could be another app's.
+    assert "launch net.picodeck.meander" in sent and not any(s.startswith("launch .") for s in sent)
     # Nothing is sent between the launch and the run's end.
     for i, cmd in enumerate(sent):
         if cmd.startswith("launch "):
@@ -880,12 +882,12 @@ def putb64_device(fnv_ok=True, open_ok=True):
 
 def test_put_file():
     d, got = putb64_device()
-    d.put_file("/apps/.dev/meander/app.json", DATA)  # 768 bytes: three lines, two ACKs
-    assert got["data"] == DATA and got["path"] == "/apps/.dev/meander/app.json"
+    d.put_file("/apps/meander/app.json", DATA)  # 768 bytes: three lines, two ACKs
+    assert got["data"] == DATA and got["path"] == "/apps/meander/app.json"
 
 
 @pytest.mark.parametrize("bad", [{"fnv_ok": False}, {"open_ok": False}], ids=["fnv", "open"])
 def test_put_file_fails(bad):
     d, _ = putb64_device(**bad)
     with pytest.raises(run_bench_devserial().DeviceError):
-        d.put_file("/apps/.dev/meander/app.json", DATA)
+        d.put_file("/apps/meander/app.json", DATA)
