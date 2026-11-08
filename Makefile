@@ -2,8 +2,12 @@
 PYTHON ?= python3
 HOSTCC ?= cc
 # A PicoDeck firmware checkout: its SDK (sync-sdk), renderer (check-render) and simulator
-# (test-sim). Only ever read.
-PICODECK ?= /home/keith/Projects/PicoDeck/picodeck/.worktrees/gfx3d-tex
+# (test-sim). Only ever read. The gfx3d worktree while it exists, else the main checkout (after
+# the branch merges and the worktree goes); set PICODECK, on the command line or in the
+# environment, for another.
+PICODECK_MAIN     = /home/keith/Projects/PicoDeck/picodeck
+PICODECK_WORKTREE = $(PICODECK_MAIN)/.worktrees/gfx3d-tex
+PICODECK ?= $(if $(wildcard $(PICODECK_WORKTREE)/.),$(PICODECK_WORKTREE),$(PICODECK_MAIN))
 
 # The app, built as PicoDeck's native apps are: softfp on the single-precision FPU (never
 # -mfloat-abi=hard), and no FMA contraction, as gfx3d.c is built, so frames stay identical.

@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / "tools" / "world"))
 
 import visibility  # noqa: E402
 import worldfile  # noqa: E402
+from terrain import river_x  # noqa: E402  (the world's own river line, never restated here)
 from worldfile import (  # noqa: E402
     FLOWER_SLOTS, MESH_LAND, MESH_ROCK, MESH_SKIRT, MESH_WATER, NONE, PINE_SLOTS, TEX_ROCK, TEX_SKY, TEX_WATER,
     TUFT_SLOTS,
@@ -73,10 +74,6 @@ def terrain():
     import terrain as terrain_module
 
     return terrain_module.build_terrain()
-
-
-def river_x(z):
-    return 38 * math.sin(z * 0.011 + 0.4) + 16 * math.sin(z * 0.027 + 2.1) + 6 * math.sin(z * 0.07)
 
 
 def camera_axes(yaw, pitch):
@@ -564,6 +561,8 @@ def test_no_sprite_on_screen_nearer_than_the_storyboard_allows(world):
     for seg in range(len(world.segments)):
         listed = [world.batch_sprites(int(e["batch"]), int(e["count"]))
                   for e in world.segment_entries(seg) if e["batch"] != NONE and e["count"] > 0]
+        if not listed:  # no sprite drawn in the segment: nothing to check
+            continue
         s = np.concatenate(listed)
         p = np.column_stack((s["x"], s["y"], s["z"])).astype(float)
         size = s["size"].astype(float)
@@ -595,6 +594,8 @@ def test_flowers_and_tufts_stop_at_their_last(world):
         for seg in range(len(world.segments)):
             listed = [world.batch_sprites(int(e["batch"]), int(e["count"]))
                       for e in world.segment_entries(seg) if e["batch"] != NONE and e["count"] > 0]
+            if not listed:  # a segment with no sprite batch: np.concatenate([]) would raise
+                continue
             s = np.concatenate(listed)
             s = s[np.isin(s["slot"], list(slots))]
             if len(s) == 0:
@@ -762,7 +763,7 @@ def river_on_screen(frame):
     """The river's line, a point a metre along the valley (file z = -z), and which of its points are on
     screen in the frame, land or no land in front."""
     z = np.arange(Z0, Z0 + WORLD, 1.0)
-    x = 38 * np.sin(z * 0.011 + 0.4) + 16 * np.sin(z * 0.027 + 2.1) + 6 * np.sin(z * 0.07)
+    x = river_x(z)
     sx, sy, depth = project(frame, np.column_stack((x, np.zeros_like(z), -z)))
     return z, (depth > 0.5) & (sx >= 0) & (sx < SCREEN) & (sy >= 0) & (sy < SCREEN)
 
@@ -947,7 +948,8 @@ def test_sprite_levels_by_distance():
     import chunks
     from path import FOCAL
 
-    for kind, heights in zip((chunks.TREE, chunks.FLOWER, chunks.TUFT), art.LEVEL_HEIGHTS):
+    for kind in (chunks.TREE, chunks.FLOWER, chunks.TUFT):
+        heights = art.LEVEL_HEIGHTS[kind]
         most = visibility.LEVEL_MINIFY[kind]
         assert len(most) == len(heights) - 1, kind
         distance = np.geomspace(0.5, 900.0, 600)

@@ -9,6 +9,7 @@ The app runs under Unicorn in the simulator, slowly, so a run there is a few fra
 (dev.json's frames_limit). The simulator proves the app's logic, never its colour or timing:
 those are the device's.
 """
+import fcntl
 import json
 import os
 import shutil
@@ -40,12 +41,38 @@ def simulator():
     return PicodeckSimulator, binary
 
 
-@pytest.fixture(scope="session")
-def staged(simulator):
-    """The app as it is installed: main.elf, app.json and world.bin. (Only with a simulator to
-    run it in.)"""
+def _stage():
+    """`make -s stage`: (exit status, what it printed)."""
     out = subprocess.run(["make", "-s", "stage"], cwd=ROOT, capture_output=True, text=True)
-    assert out.returncode == 0, out.stdout + out.stderr
+    return out.returncode, out.stdout + out.stderr
+
+
+@pytest.fixture(scope="session")
+def staged(simulator, request, tmp_path_factory):
+    """The app as it is installed: main.elf, app.json and world.bin. (Only with a simulator to
+    run it in.)
+
+    Staged once per test session. `make stage` deletes build/stage/meander and builds it again,
+    so under pytest-xdist (`pytest -n N`) a worker staging while another copies the stage onto
+    its card would race. Each xdist worker is its own process with its own session fixtures, so
+    the workers take an exclusive lock (fcntl) on a file in the session's shared temporary
+    directory (the workers' base directories' parent, unique to the run); the first stages and
+    records its result there, and the rest wait on the lock, read that result and never stage
+    again, so build/stage/meander is never rebuilt while a test reads it. Without xdist this is
+    simply one `make stage`."""
+    if not hasattr(request.config, "workerinput"):  # not an xdist worker: one process
+        rc, text = _stage()
+    else:
+        shared = tmp_path_factory.getbasetemp().parent
+        with open(shared / "meander-stage.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)  # released when the file closes
+            done = shared / "meander-staged.json"
+            if not done.exists():
+                rc, text = _stage()
+                done.write_text(json.dumps({"rc": rc, "out": text}))
+            result = json.loads(done.read_text())
+            rc, text = result["rc"], result["out"]
+    assert rc == 0, text
     return STAGE
 
 

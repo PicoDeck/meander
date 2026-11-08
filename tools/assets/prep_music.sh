@@ -17,7 +17,9 @@
 # linear where the track allows it (one gain for the whole track, so the music's own build is kept);
 # loudnorm falls back to its dynamic mode otherwise, and the script says which it did. Then it is
 # resampled to 22,050 Hz and encoded by qoaconv (https://github.com/phoboslab/qoa: ffmpeg decodes
-# QOA but has no encoder). The same inputs give the same files, byte for byte.
+# QOA but has no encoder). The same inputs give the same files, byte for byte, with the same
+# ffmpeg, soxr and qoaconv: tools/assets/music.md ("The tools") names the versions that made
+# the committed data/music.qoa; others may differ in bytes.
 set -euo pipefail
 
 DEFAULT=6  # the owner's pick, by ear (tools/assets/music.md)

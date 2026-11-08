@@ -1,9 +1,10 @@
 # The music
 
 Six candidates for the run's music were made on Comfy Cloud, each kept as delivered and made into
-what the app plays by `prep_music.sh` (`music-1` to `music-6`): three from ACE-Step (1 to 3, below) and three from Sonilo (4 to 6,
-"Sonilo", below). **The app plays `music-6`**, the owner's pick by ear at Review 2 (2026-11-08); it is
-copied to `data/music.qoa`.
+what the app plays by `prep_music.sh` (`music-1` to `music-6`): three from ACE-Step (1 to 3,
+below) and three from Sonilo (4 to 6, "Sonilo", below). **The app plays `music-6`**, the owner's
+pick by ear at Review 2 (2026-11-08); it is copied to `data/music.qoa`. The tools that made the
+committed file, and what another version may change, are under "The tools", below.
 
 **Only `music-6` is in the tree.** The other five candidates' files (`music-1` to `music-5`, the
 `.mp3` as delivered and the `.qoa`) were removed at the owner's request at Review 3 (2026-11-08).
@@ -33,7 +34,8 @@ calm orchestral instrumental, pastoral film score, warm legato strings, soft woo
 | `lyrics` | `[Instrumental]` |
 | `bpm`, `timesignature`, `keyscale`, `language` | 72, 4, D major, en |
 | `duration` (node 94) and `seconds` (node 98, the latent) | 210 |
-| `generate_audio_codes`, `cfg_scale`, `temperature`, `top_p`, `top_k`, `min_p` | true, 2.0, 0.85, 0.9, 0, 0 (the template's) |
+| `generate_audio_codes`, `cfg_scale`, `temperature` | true, 2.0, 0.85 (the template's) |
+| `top_p`, `top_k`, `min_p` | 0.9, 0, 0 (the template's) |
 | Sampler (node 3) | 8 steps, cfg 1.0, euler, simple, denoise 1.0; ModelSamplingAuraFlow shift 3.0 (the template's) |
 | Models | `acestep_v1.5_xl_turbo_bf16.safetensors`; `qwen_0.6b_ace15.safetensors` + `qwen_4b_ace15.safetensors`; `ace_1.5_vae.safetensors` |
 | Output (node 111) | SaveAudioAdvanced, MP3 V0, prefix `audio/meander_music_N` |
@@ -157,6 +159,21 @@ At Review 2 (2026-11-08) the owner heard `music-6` on the device's speaker and `
 `music-5` on his computer, and chose `music-6`: "Music's good, lets go with 6". `data/music.qoa` is
 `music-6.qoa` (5ba4799a...). The ACE-Step checks above picked `music-3`; that was a guess without
 ears and the owner's pick replaces it.
+
+## The tools
+
+The committed `data/music.qoa` and `assets/src/music-6.qoa` were made with:
+
+- ffmpeg 8.1.3 (`ffmpeg -version`; Fedora 44's `ffmpeg-8.1.3-1.fc44`, libswresample 6.3.103,
+  built `--enable-libsoxr`), for the mono mix, loudnorm and the resampling;
+- soxr 0.1.3 (`soxr-0.1.3-21.fc44`: ffmpeg does not report it, the package does), the resampler;
+- `qoaconv` built from https://github.com/phoboslab/qoa at commit bc05897 (2026-09-27; it has no
+  version flag), the encoder.
+
+Rerun with these on 2026-11-08, `prep_music.sh` made both files again byte for byte (sha256
+5ba4799a..., above). A rerun with other versions may differ in its bytes, and slightly in its
+loudness: loudnorm's measurement and gain, the resampler and the encoder are theirs. The
+`.mp3` hashes above are the check on the sources; the `.qoa` hashes hold only for these tools.
 
 ## Switching
 

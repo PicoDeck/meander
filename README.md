@@ -6,7 +6,10 @@ The same frames every run, so two firmware builds can be compared.
 
 This repository holds the offline world build and the native app that plays it. It needs PicoDeck
 firmware with native API 11. `PICODECK` names a PicoDeck firmware checkout for the targets that
-read one (its SDK, renderer and simulator); it defaults to the gfx3d worktree.
+read one (its SDK, renderer and simulator). It defaults to the firmware's gfx3d worktree,
+`/home/keith/Projects/PicoDeck/picodeck/.worktrees/gfx3d-tex`, while that exists, and to the main
+checkout, `/home/keith/Projects/PicoDeck/picodeck`, once it is gone (after the branch merges). Set
+it to use another: `make check-render PICODECK=/path/to/picodeck`, or in the environment.
 
 ## The world
 
@@ -94,19 +97,21 @@ tools/.venv/bin/python tools/assets/mesh_bake.py      # after naming a model in 
 ### The music
 
 Comfy Cloud made six candidates from one calm-orchestral prompt (210 s): three by ACE-Step 1.5 XL
-Turbo (free GPU time) and three by Sonilo (paid, 427.71 credits). The app plays `music-6`, the owner's
-pick by ear; it is the only one in the tree (`assets/src/music-6.mp3`). The other five were removed at
-Review 3 (2026-11-08) and are recoverable from git, commit 42f162b.
+Turbo (free GPU time) and three by Sonilo (paid, 427.71 credits). The app plays `music-6`, the
+owner's pick by ear; it is the only one in the tree (`assets/src/music-6.mp3`). The other five were
+removed at Review 3 (2026-11-08) and are recoverable from git, commit 42f162b.
 `tools/assets/music.md` holds the prompts, the settings, the seeds, what each run used, the
-objective checks made on the first three, and the choice. `tools/assets/prep_music.sh` makes each into what the app
-plays, `assets/src/music-N.qoa`: mixed to mono, loudness-normalised to -16 LUFS (true peak at most
--1.5 dBTP), resampled to 22.05 kHz and encoded as QOA (needs ffmpeg and `qoaconv`); it copies the
-default's to `data/music.qoa`, which is committed and which `make stage` puts beside `main.elf`. The
-same sources give the same files, byte for byte. To play another candidate, recover it first:
+objective checks made on the first three, and the choice. `tools/assets/prep_music.sh` makes each
+into what the app plays, `assets/src/music-N.qoa`: mixed to mono, loudness-normalised to -16 LUFS
+(true peak at most -1.5 dBTP), resampled to 22.05 kHz and encoded as QOA (needs ffmpeg and
+`qoaconv`); it copies the default's to `data/music.qoa`, which is committed and which `make stage`
+puts beside `main.elf`. The same sources give the same files, byte for byte, with the same ffmpeg,
+soxr and `qoaconv` (`music.md` names the versions that made the committed file; others may differ
+in bytes). To play another candidate, recover it first:
 
 ```
 git show 42f162b:assets/src/music-3.mp3 > assets/src/music-3.mp3
-tools/assets/prep_music.sh 3    # data/music.qoa from music-3 (DEFAULT in the script, 6, is the default)
+tools/assets/prep_music.sh 3    # data/music.qoa from music-3 (with no number: music-6, DEFAULT)
 make stage                      # then push_app(build/stage/meander) as below
 ```
 
@@ -120,21 +125,22 @@ presented and the OS polled, with the idle timer reset so the screen stays lit. 
 is two scenes: what it mirrors, reflected and clipped to the water's rows, then the frame itself with
 the near water blended over that. The water's texture scrolls 0.004 repeats a frame. The music,
 `music.qoa` beside `main.elf` (above, "The music"), starts just before the first frame and loops;
-nothing touches it while the frames are timed. After the last frame the app writes the results and
-shows them until a key, and the music fades out over 3 s there and stops. Without the file, with
-one the player can't play, or with a path too long to hold (over 159 characters, which PicoDeck's
+nothing touches it while the frames are timed, and the app notes whether it played the whole run.
+After the last frame the app writes the results and shows them until a key, and the music fades
+out there, its volume from 100 to 0 in ten steps over 3 s, and stops. Without the file, with one
+the player can't play, or with a path too long to hold (over 159 characters, which PicoDeck's
 127-character app directories never reach), the run goes on silent. The system menu's Exit leaves
 at once, while loading or during the run, and a run that does not finish writes nothing.
 
 | File | What it does |
 |---|---|
-| `src/main.c` | Startup checks, the loading screen's progress, the music (started just before the first frame, looping, and whether it played the whole run), the run and its results |
+| `src/main.c` | Startup checks, the loading screen's progress, the music, the run and its results |
 | `src/dev.c` | Reads `dev.json`; the track's path (`dev.json`'s music or the app's own, never one cut short) |
 | `src/world.c` | Reads `world.bin` into the renderer and checks every index a frame follows |
-| `src/run.c` | One frame (the reflection's scene first, when it has one), and the timed frame loop: times, stage timers, the fingerprint's CRCs |
+| `src/run.c` | A frame (its reflection's scene first); the timed loop: times, stage timers, CRCs |
 | `src/stats.c` | Frame-time figures, CRC-32, and the one number format the screen and files use |
 | `src/results.c` | `results.json` and `frames.csv` |
-| `src/screen.c` | The message, loading and results screens, and the music's fade on the results screen: its volume from 100 to 0 in ten steps over 3 s, then stopped |
+| `src/screen.c` | The message and loading screens, the results screen and the music's fade on it |
 | `sdk/native/` | PicoDeck's native SDK files, copied by `make sync-sdk` |
 
 ```
@@ -209,20 +215,25 @@ faded out` when the fade on the results screen ends. On the device a native app'
 
 ```
 pip install -r tools/requirements.txt
-make stage    # then the PicoDeck MCP's push_app(build/stage/meander): installs /apps/meander; the launcher lists it (it reads `app.json` at boot or at an app's exit, so a first install shows after a reboot). Meander is still not in the store
+make stage    # then the PicoDeck MCP's push_app(build/stage/meander), below
 python3 tools/run_bench.py --device /dev/serial/by-id/<PicoDeck device> --runs 3 --out build/bench/a
 python3 tools/compare.py build/bench/a build/bench/b
 python3 tools/secms.py build/bench/a          # the exact fps, run by run and the median
 python3 -m pytest tests/test_compare.py       # the three scripts' logic, no device
 ```
 
-`tools/run_bench.py` runs the app installed at `/apps/meander` (launched by its id, `net.picodeck.meander`) unattended. Each run reboots the
-device (a fresh heap), reads the boot log for 25 s, checks it is at the launcher, launches, and then
-only listens until `MEANDER done` or `MEANDER write failed` (or 8 minutes), because a dev command
-stalls a running app. Then one `audiostat` for the underruns, both files pulled, and `exit`. It
-must hold the serial port alone, and refuses to start while another program has it open (for the
-PicoDeck MCP, call `stop_log_capture` first and make no MCP device calls meanwhile). It also refuses a
-device with a `dev.json` in the app's data folder.
+`push_app(build/stage/meander)` installs `/apps/meander`, and the launcher lists it: it reads
+`app.json` at boot or at an app's exit, so a first install shows after a reboot. Meander is not in
+the store.
+
+`tools/run_bench.py` runs the app installed at `/apps/meander` unattended, launched by its id,
+`net.picodeck.meander`. Each run reboots the device (a fresh heap), reads the boot log for 25 s,
+checks it is at the launcher, launches, and then only listens until `MEANDER done` or `MEANDER
+write failed` (or 8 minutes), because a dev command stalls a running app. Then one `audiostat` for
+the underruns, both files pulled, and `exit`. It must hold the serial port alone, and refuses to
+start while another program has it open (for the PicoDeck MCP, call `stop_log_capture` first and
+make no MCP device calls meanwhile). It also refuses a device with a `dev.json` in the app's data
+folder.
 
 The output directory has a `run-N/` per run (`results.json`, `frames.csv`, `serial.log` with the
 whole device log of that run, boot included, and `run.json`, the script's record), and

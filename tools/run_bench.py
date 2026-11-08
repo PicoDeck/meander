@@ -4,15 +4,17 @@
     run_bench.py --device /dev/serial/by-id/<PicoDeck device> [--runs 3] [--out DIR] [--clock KHZ]
 
 The app must be staged at /apps/meander (`make stage`, then the PicoDeck MCP's
-push_app(build/stage/meander); the launcher lists it after a reboot), with no dev.json in its data folder. This script
-must hold the serial port alone: stop anything else holding it first (the MCP: stop_log_capture,
-and no MCP device calls while this runs). It refuses to start if another program has it open.
+push_app(build/stage/meander); the launcher lists it after a reboot), with no dev.json in its
+data folder. This script must hold the serial port alone: stop anything else holding it first
+(the MCP: stop_log_capture, and no MCP device calls while this runs). It refuses to start if
+another program has it open.
 
 Each run:
   1. `reboot` (a fresh heap), then read the boot log for --boot-wait seconds from the reboot and
      wait for the launcher (`status`).
-  2. `launch net.picodeck.meander` (the app's id: the most specific name a listed app has), then listen, sending nothing (a dev command stalls a running app),
-     until the app logs `MEANDER done` or `MEANDER write failed`, or 8 minutes pass.
+  2. `launch net.picodeck.meander` (the app's id: the most specific name a listed app has), then
+     listen, sending nothing (a dev command stalls a running app), until the app logs
+     `MEANDER done` or `MEANDER write failed`, or 8 minutes pass.
   3. `audiostat` once (the audio underruns since boot), pull results.json and frames.csv, `exit`.
 
 --clock KHZ is a test-only override, for checking that compare.py flags a slower run: before the
@@ -45,6 +47,8 @@ from pathlib import Path
 import devserial
 
 ROOT = Path(__file__).resolve().parent.parent
+# The app's directory name under /apps. `launch` takes the id (net.picodeck.meander, APP_ID), not
+# APP: a directory or display name could be another app's.
 APP = "meander"
 APP_ID = "net.picodeck.meander"  # what `launch` is given: ids are matched first, before names and directories
 APP_DIR = "/apps/meander"

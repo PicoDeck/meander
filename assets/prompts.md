@@ -167,7 +167,8 @@ Every call to a paid service, as made: the tools append here (tools/assets/pixel
 
 - PixelLab: 146 generations of the subscription's (1,746.8 -> 1,600.8; USD credits 0.00 throughout): 1 pixen, 13 Pro calls of 10, and the create-tiles-pro call of 15 whose results could not be fetched.
 - Tripo3D: 160 credits (3,490 -> 3,330): 8 text-to-model calls of 20 (standard texture).
-- Picked (tools/assets/manifest.json has each with its sha256): flowers `flower_pink_07` (pink cosmos), `flower_buttercup_08`, `flower_daisy_00`, `flower_aster_01`; pines `pine_00`, `pine_02`, `pine_03`; tufts `tuft_16`, `tuft_19`, `tuft_20`; tiles `tile_meadow_01`, `tile_forest_15`, `tile_rock_14`, `tile_snow_08`, `tile_sand_12`, `tile_water_04`; every rock and boulder. The other candidates are kept as made: a later pick costs nothing. `try_daisy_pixen` and `try_poppy_pro` were the first tries of the two image endpoints, not used.
+- Comfy Cloud: 427.71 credits (Sonilo, three tracks of 142.57: music-4 to music-6) plus 54.36 GPU-seconds (ACE-Step, music-1 to music-3, no API credits). Both sections below.
+- Picked (tools/assets/manifest.json has each with its sha256): flowers `flower_pink_07` (pink cosmos), `flower_buttercup_08`, `flower_daisy_00`, `flower_aster_01`; pines `pine_00`, `pine_02`, `pine_03`; tufts `tuft_16`, `tuft_19`, `tuft_20`; tiles `tile_meadow_01`, `tile_forest_15`, `tile_rock_14`, `tile_snow_08`, `tile_sand_12`, `tile_water_04`; every rock and boulder; the music `music-6` (Sonilo, the owner's choice by ear: `data/music.qoa` is made from it, and `tools/assets/music.md`, not the manifest, has its sha256s). The other candidates are kept as made (the five other tracks in git, commit 42f162b): a later pick costs nothing. `try_daisy_pixen` and `try_poppy_pro` were the first tries of the two image endpoints, not used.
 
 ## Comfy Cloud ACE-Step 1.5 XL Turbo: music-1, music-2, music-3 (2026-11-07T22:32Z)
 

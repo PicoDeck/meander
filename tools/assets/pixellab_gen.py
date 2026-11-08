@@ -12,7 +12,7 @@ saved PNGs.
     pixellab_gen.py resize NAME --src PNG --desc TEXT --size WxH [--view side] [--no-bg] [--seed N]
 
 `pro` is generate-image-v2: one call returns a grid of candidates (16 at 51-64 px, 4 at
-86-170 px), saved as NAME_00.png, NAME_01.png, ... Pitfalls from Rally's use: say the view
+86-170 px), saved as NAME_00.png, NAME_01.png, ... Pitfalls from earlier use: say the view
 ("side" for anything seen standing; the default bakes a high top-down view), and ask for no
 background on sprites. Not here: create-tiles-pro. Its results came back only as storage URLs
 that refused this tool (HTTP 403), after the call was charged (assets/prompts.md); tiles are
