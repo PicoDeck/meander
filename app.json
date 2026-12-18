@@ -1,9 +1,13 @@
 {
     "id": "net.picodeck.meander",
     "name": "Meander",
+    "version": "1.0.0",
     "description": "A flight down a river valley that ends among flowers: the same frames every run, timed, to compare firmware builds.",
     "author": "PicoDeck",
     "category": "demos",
-    "requirements": ["audio"],
-    "system_clock_khz": 300000
+    "requirements": [
+        "audio"
+    ],
+    "system_clock_khz": 300000,
+    "min_firmware": "0.7.0"
 }

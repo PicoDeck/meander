@@ -42,7 +42,7 @@ APP_VERSION := $(shell sed -n 's/^\#define MEANDER_APP_VERSION "\(.*\)"$$/\1/p' 
 HOST_SAN ?=
 HOST_CFLAGS = -std=gnu11 -O1 -g -Wall -Wextra -Werror -ffp-contract=off $(HOST_SAN) -Isrc -Isdk/native
 
-.PHONY: all world test test-host test-sim check-render stage sync-sdk clean
+.PHONY: all world test test-host test-sim check-render stage sync-sdk clean main.wasm package web-stage
 
 all: $(ELF)
 
@@ -94,9 +94,29 @@ stage: $(ELF) app.json data/world.bin
 	else echo "stage: no data/music.qoa, staged without music"; fi
 	if [ -f data/icon.png ]; then cp data/icon.png $(STAGE)/icon.png; fi
 	$(PYTHON) -c 'import json, os, sys; a = json.load(open("app.json")); \
+		a.get("version", sys.argv[2]) == sys.argv[2] or sys.exit("stage: app.json version " + a["version"] + " is not src/results.h " + sys.argv[2]); \
 		a["version"] = sys.argv[2]; \
 		a["min_psram_kb"] = (os.path.getsize("data/world.bin") + 1023) // 1024 + 1280; \
 		json.dump(a, open(sys.argv[1], "w"), indent=4)' $(STAGE)/app.json "$(APP_VERSION)"
+
+# The browser build (PicoDeck/web-sim runs it on picodeck.net/try): the same sources as a
+# WebAssembly side module, with Emscripten's C library in place of sdk/native/stubs.c. No FMA
+# contraction, as on the device. Needs Emscripten (EMSDK; the version PicoDeck/web-sim pins).
+EMSDK  ?= $(HOME)/emsdk
+EMCC    = $(EMSDK)/upstream/emscripten/emcc
+WASM    = build/main.wasm
+WASM_CFLAGS  = -O2 -std=gnu11 -Wall -Wextra -ffp-contract=off -Isrc -Isdk/native
+WASM_LDFLAGS = -sSIDE_MODULE=2 -sASYNCIFY -sEXPORTED_FUNCTIONS=_picodeck_main
+
+main.wasm: $(WASM)
+$(WASM): $(SRCS) $(HDRS) Makefile
+	@mkdir -p build
+	$(EMCC) $(WASM_CFLAGS) $(SRCS) $(WASM_LDFLAGS) -o $@
+
+# The release zip: what make stage puts in /apps/meander/, at the zip's root.
+package: stage
+	rm -f build/picodeck-meander-*.zip
+	cd $(STAGE) && zip -9 -r ../../picodeck-meander-v$(APP_VERSION).zip .
 
 # Copies the SDK files the build uses from $(PICODECK)/sdk/native. Commit the result.
 sync-sdk:
@@ -121,4 +141,12 @@ else
 endif
 
 clean:
-	rm -rf build/main.elf build/stage build/host
+	rm -rf build/main.elf build/main.wasm build/stage build/host build/picodeck-meander-*.zip
+
+# What web-sim's test build bundles (WEB_SIM_EXTRA_APPS=<this checkout>/build/web/meander): the
+# release zip's files plus main.wasm.
+web-stage: stage $(WASM)
+	rm -rf build/web/meander
+	mkdir -p build/web
+	cp -r $(STAGE) build/web/meander
+	cp $(WASM) build/web/meander/main.wasm

@@ -202,7 +202,7 @@ typedef struct {
   uint8_t b[2048];
   size_t n;
   // Where the tests change it.
-  size_t version, draw0_mesh, mesh0_nverts, mesh0_kind, section1_first, frame3_section;
+  size_t version, draw0_mesh, mesh0_nverts, mesh0_kind, section1_first, frame3_section, image0_coarser;
 } world_file_t;
 
 static void put(world_file_t *t, const void *p, size_t n) {
@@ -278,6 +278,7 @@ static void make_world(world_file_t *t) {
   u8(t, 0), u8(t, 0), u8(t, 1), u8(t, 0), u16(t, 0x5678);
   pad4(t);
   off[9] = (uint32_t)t->n;  // images: one 2 x 2
+  t->image0_coarser = t->n + 6;
   u16(t, 2), u16(t, 2), u16(t, 0), u16(t, 0);
   for (int i = 0; i < 4; i++) u16(t, 0x0F0F);
   pad4(t);
@@ -345,7 +346,9 @@ static void test_world_loads(void) {
   CHECK_U(w.water_tex, -1);
   CHECK_U(w.mesh_bytes, 22 * 3 + 8 * 1);
   CHECK_U(F.live_files, 0);
-  CHECK_U(F.live_blocks, 3);  // the lists, the sprites, the mesh table
+  CHECK_U(F.live_blocks, 4);  // the lists, the sprites, the mesh table, the sprites' levels
+  CHECK_U(w.img_h[0], 2);
+  CHECK_U(w.img_coarser[0], 0);  // one image: no smaller level
   s_full_allocs = F.allocs;
   s_full_progress = F.progress_calls;
   world_free(&k_api, &w);
@@ -408,6 +411,14 @@ static void test_world_oversize_mesh(void) {
   check_refused(&t, WORLD_DAMAGED, "mesh 0 is cut short or misshapen", "a mesh of 5000 vertices");
   poke32(&t, t.mesh0_nverts + 4, 8193);  // and at most 8192 triangles
   check_refused(&t, WORLD_DAMAGED, "mesh 0 is cut short or misshapen", "a mesh of 8193 triangles");
+}
+
+// An image's smaller levels are the slots after it: a count that runs past the last image is damage.
+static void test_world_image_levels_past_the_end(void) {
+  world_file_t t;
+  make_world(&t);
+  poke16(&t, t.image0_coarser, 1);  // there is only image 0
+  check_refused(&t, WORLD_DAMAGED, "image 0's levels do not follow", "an image with a level past the last");
 }
 
 // The results add frames up section by section, so the sections must cover the frames in order.
@@ -713,6 +724,7 @@ int main(int argc, char **argv) {
   test_world_wrong_version();
   test_world_bad_mesh_id();
   test_world_oversize_mesh();
+  test_world_image_levels_past_the_end();
   test_world_sections_in_order();
   test_world_mesh_refused();
   test_world_water_twin();

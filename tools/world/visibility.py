@@ -126,6 +126,8 @@ CAPS = {TREE: 320, FLOWER: 1100, TUFT: 300}
 # magnified at most 1.33x, the same tree from a quarter of the texels.
 # Flowers and tufts keep 2x: their half level is a mean of the finest, and drawn magnified across
 # the ending's bed (frames 1470-1680) it read as a pale blur, not as pixel art.
+# A batch is never drawn at the small levels after these (art.py): the app goes down to them
+# sprite by sprite, from the batch's level (run.c).
 LEVEL_MINIFY = {TREE: (1.5, 1.5), FLOWER: (2.0, 2.0), TUFT: (2.0,)}
 # Rocks: listed where the land under them is fine enough to have a shoreline (SHORE_LEVELS), so
 # that the near water lies round them and no ribbon sorts over them, and nearer than the last

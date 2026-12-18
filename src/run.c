@@ -1,5 +1,6 @@
 #include "run.h"
 
+#include <math.h>
 #include <stddef.h>
 
 #include "stats.h"
@@ -9,9 +10,50 @@
 
 static uint64_t now_us(const run_t *r) { return r->api->sys->getTimeUs(); }
 
+// Where the camera is and which way it looks, for choosing sprites' levels: the frame's own, or
+// for a reflection its mirror image in the water's plane, as the renderer draws it.
+typedef struct {
+  float eye[3], fwd[3];
+  float focal;  // pixels per world unit at depth 1
+} view_t;
+
+static view_t view_of(const run_t *r, const world_frame_t *f, bool mirrored) {
+  const float cy = cosf(f->yaw), sy = sinf(f->yaw), cp = cosf(f->pitch), sp = sinf(f->pitch);
+  const float m = mirrored ? -1.0f : 1.0f;
+  const float y = mirrored ? 2.0f * WATER_PLANE_Y - f->eye[1] : f->eye[1];
+  const float fov = r->world->globals.fov_y;
+  return (view_t){{f->eye[0], y, f->eye[2]},
+                  {-sy * cp, m * sp, -cy * cp},
+                  0.5f * (float)r->api->display->getHeight() / tanf(0.5f * fov)};
+}
+
+// A batch's sprites, each at the finest level of its variant that is at most RUN_SPRITE_MINIFY
+// times as tall as the sprite shows, starting from the batch's own level (the world chose it for
+// the batch's nearest point, so a farther sprite only ever goes coarser). Returns the sprites to
+// draw: the batch's own when it has no coarser level, else the world's scratch.
+static const pc3d_sprite_t *sprite_levels(const run_t *r, const view_t *v, const pc3d_sprite_t *s, uint32_t n) {
+  const world_t *w = r->world;
+  if (n == 0 || s[0].slot >= w->nimages || w->img_coarser[s[0].slot] == 0) return s;
+  pc3d_sprite_t *out = w->sprite_scratch;
+  const float k = v->focal * RUN_SPRITE_MINIFY;
+  for (uint32_t i = 0; i < n; i++) {
+    out[i] = s[i];
+    uint32_t slot = s[i].slot;
+    const float depth = (s[i].x - v->eye[0]) * v->fwd[0] + (s[i].y - v->eye[1]) * v->fwd[1] +
+                        (s[i].z - v->eye[2]) * v->fwd[2];
+    if (slot < w->nimages && depth > 0.0f) {
+      // Taller than allowed while img_h * depth > size * focal * RUN_SPRITE_MINIFY.
+      const float most = s[i].size * k;
+      while (w->img_coarser[slot] > 0 && (float)w->img_h[slot] * depth > most) slot++;
+    }
+    out[i].slot = slot;
+  }
+  return out;
+}
+
 // A list's entries: its meshes, each swapped for its blended twin when `blend` and it has one,
-// and its sprite batches.
-static void draw_entries(const run_t *r, const world_entry_t *e, uint32_t n, bool blend) {
+// and its sprite batches, each sprite at its level for view v.
+static void draw_entries(const run_t *r, const view_t *v, const world_entry_t *e, uint32_t n, bool blend) {
   static const float origin[3] = {0.0f, 0.0f, 0.0f};  // drawMesh's pos may not be NULL
   const picocalc_gfx3d_t *g3 = r->api->gfx3d;
   const world_t *w = r->world;
@@ -20,7 +62,8 @@ static void draw_entries(const run_t *r, const world_entry_t *e, uint32_t n, boo
       const pc3dmesh_t m = blend && w->blend[e->mesh] ? w->blend[e->mesh] : w->meshes[e->mesh];
       g3->drawMesh(r->g, m, NULL, origin, 1.0f, w->bias[e->mesh]);
     }
-    if (e->batch != WORLD_NONE) g3->drawSprites(r->g, &w->sprites[w->batches[e->batch].first], e->count, 0.0f);
+    if (e->batch != WORLD_NONE)
+      g3->drawSprites(r->g, sprite_levels(r, v, &w->sprites[w->batches[e->batch].first], e->count), e->count, 0.0f);
   }
 }
 
@@ -61,7 +104,8 @@ void run_frame(run_t *r, int frame) {
     g3->setSkyRows(r->g, f->water_row0, f->water_row1);
     g3->setMirror(r->g, true, WATER_PLANE_Y);
     g3->begin(r->g, false, 0);
-    draw_entries(r, &w->mirrorlist[s->mirror_first], s->mirror_count, false);
+    const view_t mv = view_of(r, f, true);
+    draw_entries(r, &mv, &w->mirrorlist[s->mirror_first], s->mirror_count, false);
     end_scene(r, t0);
     g3->setMirror(r->g, false, WATER_PLANE_Y);
     d->clearClipRect();
@@ -71,7 +115,8 @@ void run_frame(run_t *r, int frame) {
     g3->setSkyRows(r->g, 0, ALL_ROWS_LAST);
   }
   g3->begin(r->g, false, 0);  // no clear: the sky image fills the view
-  draw_entries(r, &w->drawlist[s->draw_first], s->draw_count, reflect);
+  const view_t v = view_of(r, f, false);
+  draw_entries(r, &v, &w->drawlist[s->draw_first], s->draw_count, reflect);
   end_scene(r, t0);
 }
 

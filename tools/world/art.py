@@ -38,14 +38,18 @@ MID = np.array([0.66, 0.76, 0.88])
 ZENITH = np.array([0.22, 0.40, 0.72])
 
 # Sprite kinds in image slot order (worldfile.py's PINE_SLOTS, FLOWER_SLOTS, TUFT_SLOTS), as
-# chunks.py numbers them (TREE, FLOWER, TUFT): the manifest's list, and the levels after the first:
-# "half" (of the level before), or a height in rows (the width the nearest to the image's shape, of
-# 11 to 13 rows). Pines have a quarter too: most of a valley's trees stand far off, a few pixels
-# wide, and a smaller image there reads fewer of its lines (Task 14c).
+# chunks.py numbers them (TREE, FLOWER, TUFT): the manifest's list, the levels after the first a
+# batch may be drawn at (visibility.sprite_level), and smaller ones after those that only the app
+# draws, sprite by sprite (run.c). A level is "half" (of the level before), or a height in rows (the
+# width the nearest to the image's shape, of rows - 1 to rows + 1). Pines have a quarter too: most
+# of a valley's trees stand far off, a few pixels wide, and a smaller image there reads fewer of
+# its lines (Task 14c). The app's levels are for sprites far beyond their batch's nearest point: one
+# drawn from an image much taller than it shows samples a different few of its texels as it moves
+# and grows, and twinkles; one of about its own height is each pixel's mean colour, and holds still.
 SPRITE_KINDS = (
-    ("pines", ("half", "half")),
-    ("flowers", ("half", 12)),
-    ("tufts", ("half",)),
+    ("pines", ("half", "half"), (12, 6)),
+    ("flowers", ("half", 12), (6, 3)),
+    ("tufts", ("half",), (6, 3)),
 )
 ALPHA_LEVEL = 0.4  # coverage at which a smaller level's pixel is drawn: thin stems survive a halving
 
@@ -183,9 +187,11 @@ def _small_size(first, rows):
     return best
 
 
-def _resample(rgba, w, h):
+def _resample(rgba, w, h, dominant=False):
     """A smaller level: each pixel the alpha-weighted mean colour of what it covers, drawn where
-    the covered area is at least ALPHA_LEVEL drawn."""
+    the covered area is at least ALPHA_LEVEL drawn. With `dominant`, the mean of only the colours
+    nearest the one that covers most of it (in bins of 1/8 a channel): a few pixels of a daisy stay
+    white and yellow, where the mean of petals, heart and stem is a pale blur."""
     a = rgba[..., 3:4]
     pre = np.concatenate((rgba[..., :3] * a, a), axis=-1)
     sy, sx = rgba.shape[0] / h, rgba.shape[1] / w
@@ -202,7 +208,16 @@ def _resample(rgba, w, h):
             block = pre[np.ix_(iy, ix)]
             cover = (block[..., 3] * wgt).sum() / wgt.sum()
             if cover >= ALPHA_LEVEL:
-                out[y, x, :3] = (block[..., :3] * wgt[..., None]).sum(axis=(0, 1)) / (block[..., 3] * wgt).sum()
+                aw = block[..., 3] * wgt
+                if dominant:
+                    col = np.where(block[..., 3:4] > 0, block[..., :3] / np.maximum(block[..., 3:4], 1e-9), 0.0)
+                    bins = np.minimum((col * 8).astype(int), 7)
+                    key = (bins[..., 0] * 64 + bins[..., 1] * 8 + bins[..., 2]).ravel()
+                    votes = np.bincount(key, weights=aw.ravel(), minlength=512)
+                    aw = aw * (key.reshape(aw.shape) == int(np.argmax(votes)))
+                    out[y, x, :3] = (col * aw[..., None]).sum(axis=(0, 1)) / aw.sum()
+                else:
+                    out[y, x, :3] = (block[..., :3] * wgt[..., None]).sum(axis=(0, 1)) / aw.sum()
                 out[y, x, 3] = 1.0
     return out
 
@@ -218,7 +233,7 @@ def _keyed(rgba):
 def _sprite_levels():
     """Every sprite image in slot order as RGBA floats, and per kind its levels' heights."""
     images, heights = [], []
-    for name, levels in SPRITE_KINDS:
+    for name, levels, small in SPRITE_KINDS:
         tallest = [0] * (len(levels) + 1)
         for entry in manifest()[name]:
             first = _cut(_load(entry, "RGBA"))
@@ -226,9 +241,9 @@ def _sprite_levels():
             # the world's light (its tufts came out greyer than the meadow they stand in).
             first[..., :3] = np.clip(first[..., :3] * np.array(entry.get("tint", (1.0, 1.0, 1.0))), 0.0, 1.0)
             made = [first]
-            for lv in levels:
+            for k, lv in enumerate(levels + small):
                 w, h = (made[-1].shape[1] // 2, made[-1].shape[0] // 2) if lv == "half" else _small_size(first, lv)
-                made.append(_resample(first, w, h))
+                made.append(_resample(first, w, h, dominant=k >= len(levels)))
             images.extend(made)
             tallest = [max(t, m.shape[0]) for t, m in zip(tallest, made)]
         heights.append(tuple(tallest))
@@ -241,10 +256,20 @@ def build_images():
     return [_keyed(im) for im in _sprite_levels()[0]]
 
 
+def coarser_levels():
+    """Per slot, how many smaller levels of the same variant follow it: a variant's level k has
+    levels - 1 - k (worldfile.py's images[] record keeps it)."""
+    out = []
+    for name, levels, small in SPRITE_KINDS:
+        for _ in manifest()[name]:
+            out.extend(range(len(levels) + len(small), -1, -1))
+    return out
+
+
 # Per slot, an image's width over its height: where a sprite's box lands on screen.
 ASPECT = np.array([im.shape[1] / im.shape[0] for im in _sprite_levels()[0]])
-# Per kind (TREE, FLOWER, TUFT), its levels' image heights, the tallest of its variants: what a
-# level is chosen by (visibility.py).
+# Per kind (TREE, FLOWER, TUFT), the image heights of the levels a batch may be drawn at, the
+# tallest of its variants: what a batch's level is chosen by (visibility.py).
 LEVEL_HEIGHTS = _sprite_levels()[1]
 
 

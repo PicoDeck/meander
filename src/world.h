@@ -26,6 +26,8 @@
 // The most sections a world may have: the results keep a line for each, and the results
 // screen a bar.
 #define WORLD_MAX_SECTIONS 8
+// The most sprite images a world may have: the renderer's own limit.
+#define WORLD_MAX_IMAGES 64
 
 // The API this app needs: gfx3d and the sys entries that came with it. Checked before
 // anything touches api->gfx3d, which older firmware does not have.
@@ -96,11 +98,18 @@ typedef struct {
   float *bias;
   uint32_t nmeshes, ntextures, nimages;
   int water_tex;  // the water meshes' texture slot, which scrolls; -1 with no water
+  // Per image slot, its height in texels, and how many smaller levels of the same variant
+  // follow it in the next slots (the file's images[] record): what run.c chooses a sprite's
+  // level by. All 0 coarser in a file made before they were written: no choice, as before.
+  uint16_t img_h[WORLD_MAX_IMAGES];
+  uint8_t img_coarser[WORLD_MAX_IMAGES];
+  // Room for the largest batch's sprites, each at the level run.c chose for it this frame.
+  pc3d_sprite_t *sprite_scratch;
 
   void *lists_block;    // frames, sections, segments, drawlist, mirrorlist
   void *sprites_block;  // batches, sprites
   void *mesh_table;     // meshes[], blend[] and bias[]
-  uint32_t kept_bytes;  // the three blocks above
+  uint32_t kept_bytes;  // the three blocks above, and sprite_scratch
   uint32_t mesh_bytes;  // what the renderer's copies of the meshes take, twins included: 22 B a
                         // vertex and 8 a triangle
 

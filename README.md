@@ -75,7 +75,12 @@ with its sha256, so a changed source fails `tests/test_assets.py`.
   pines a quarter, for flowers about 8 x 12. Each segment draws a batch at the finest level whose
   image is at most twice as tall as its sprites show where the batch is nearest (a tree's levels,
   1.5 times: `visibility.LEVEL_MINIFY`); flowers and tufts choose by quarter of their 8 m cell,
-  splitting the cell's first N, so the thinning is the same.
+  splitting the cell's first N, so the thinning is the same. After those come two smaller levels
+  that no batch names (flowers and tufts about 6 and 3 pixels tall, pines 12 and 6), each pixel
+  the colour that covers most of what it stands for, so a far flower stays a dot of its own colour
+  rather than a blend. The app draws each sprite from the finest level of its variant at most
+  `RUN_SPRITE_MINIFY` (3) times as tall as the sprite shows (`run.c`, from the images' `coarser`
+  counts), so an image is never sampled a pixel in many, which twinkled as the sprite moved.
 - **Tiles** (`art.py`): each 64 x 64 PNG is made to repeat (blended with itself moved half a tile),
   its contrast set by the manifest, and divided by its mean: a modulator, as before.
 - **Rocks** (`tools/assets/mesh_bake.py`, with `trimesh`): each model is reduced to three levels of
@@ -147,13 +152,17 @@ at once, while loading or during the run, and a run that does not finish writes 
 ```
 make            # build/main.elf
 make stage      # build/stage/meander: main.elf, app.json, world.bin, music.qoa and icon.png when there
+make package    # build/picodeck-meander-v<version>.zip: the staged app, for the store
+make main.wasm  # build/main.wasm: the browser build, for PicoDeck/web-sim (needs Emscripten, EMSDK)
+make web-stage  # build/web/meander: the staged app plus main.wasm, for a local web-sim test build
 make test-host  # tests/test_stats.c, tests/test_load.c and tests/test_screen.c on the host
 make test-sim   # tests/test_smoke.py and tests/test_results.py: the app in PicoDeck's simulator
 make sync-sdk   # copy the SDK from PICODECK; commit the result
 ```
 
 `make stage` adds two fields to the staged `app.json`: `version`, from `MEANDER_APP_VERSION` in
-`src/results.h` (the one place it is defined, so `results.json` and the launcher always agree),
+`src/results.h` (so `results.json` and the launcher always agree; the repository's `app.json` says
+the same version for the store, and stage stops if the two differ),
 and `min_psram_kb`, `world.bin`'s size plus 1.25 MB, so it follows the art (on the device the app
 held the world plus 1,136 KB of the launcher's largest block at its first frame). It copies
 `data/music.qoa` in as `music.qoa` when that file is there, and stages without music otherwise (the
@@ -277,3 +286,12 @@ unrounded: avg fps is the frames over their total time; the 98% low is 1e6 over 
 time at floor(0.98 n), clamped to the slowest; high is 1e6 over the fastest. compare.py uses its
 functions, so there is one implementation. A `frames.csv` whose frame count or tenths, worked out
 as the app works them, differ from its `results.json` is refused (exit 2).
+
+## Releases
+
+Meander is in the PicoDeck store (it needs firmware 0.7.0: `min_firmware` in `app.json`) and on
+picodeck.net/try. To release, set the version in `src/results.h` and `app.json` and push a
+`v<version>` tag: CI (`.github/workflows/build.yml`) builds the world, runs `make test` and
+`make test-host`, and publishes `picodeck-meander-v<version>.zip` and `main.wasm`. The store picks
+the release up from the repository's `picodeck-app` topic; web-sim pins the zip and `main.wasm` by
+SHA-256 in its `apps.json`.

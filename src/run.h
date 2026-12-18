@@ -24,6 +24,14 @@
 #define RUN_WATER_PERIOD 250
 #define RUN_WATER_V_PER_FRAME (1.0f / (float)RUN_WATER_PERIOD)
 
+// A sprite is drawn from the finest level of its image whose height is at most this many times
+// what the sprite shows on screen (world.h's img_h and img_coarser say what levels there are).
+// An image much taller than its sprite is sampled a pixel here and there, a different few as
+// the sprite moves and grows: it twinkles. One of about its height holds still.
+#ifndef RUN_SPRITE_MINIFY
+#define RUN_SPRITE_MINIFY 3.0f
+#endif
+
 typedef struct {
   uint32_t first, last;          // the run's frames in this section; first > last: none
   uint64_t tris, sprites, pixels;  // getStats' drawn, sprites and pixels over those frames, both

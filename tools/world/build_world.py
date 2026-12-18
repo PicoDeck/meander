@@ -52,11 +52,11 @@ def _pack_textures(tiles, sky):
     return out
 
 
-def _pack_images(images):
+def _pack_images(images, coarser):
     out = []
-    for px in images:
+    for px, n in zip(images, coarser, strict=True):
         h, w = px.shape
-        out.append(_pad4(struct.pack("<HHHH", w, h, art.KEY, 0) + px.astype("<u2").tobytes()))
+        out.append(_pad4(struct.pack("<HHHH", w, h, art.KEY, n) + px.astype("<u2").tobytes()))
     return out
 
 
@@ -180,7 +180,7 @@ def bake(quiet=False):
     tiles = art.build_tiles()
     sky = art.build_sky(camera_path.FOCAL)
     textures = _pack_textures(tiles, sky)
-    images = _pack_images(art.build_images())
+    images = _pack_images(art.build_images(), art.coarser_levels())
     parts["textures"] = (len(textures), b"".join(textures))
     parts["images"] = (len(images), b"".join(images))
     parts["globals"] = (1, struct.pack(

@@ -59,11 +59,13 @@ def test_manifest_files_exist(manifest):
 
 def test_sprite_sizes(images):
     """Flowers at three levels, the finest at most 48 x 64, then half that, then about 8 x 12;
-    pines at three, at most 64 x 128, then half, then a quarter; tufts at two. A sprite's levels keep its shape (the renderer
-    sizes a sprite by its image's aspect: the smallest within 5%, being whole pixels)."""
+    pines at three, at most 64 x 128, then half, then a quarter; tufts at two. Then each has the
+    small levels only the app draws (art.SPRITE_KINDS): flowers about 6 and 3 rows, pines 12 and 6,
+    tufts 6 and 3. A sprite's levels keep its shape (the renderer sizes a sprite by its image's
+    aspect: the smaller ones within 5%, or a pixel of width, being whole pixels)."""
     assert len(images) == TUFT_SLOTS.stop
-    assert len(PINE_SLOTS) == PINE_VARIANTS * PINE_LEVELS and PINE_LEVELS == 3
-    assert len(FLOWER_SLOTS) == FLOWER_KINDS * FLOWER_LEVELS and FLOWER_KINDS >= 4 and FLOWER_LEVELS == 3
+    assert len(PINE_SLOTS) == PINE_VARIANTS * PINE_LEVELS and PINE_LEVELS == 5
+    assert len(FLOWER_SLOTS) == FLOWER_KINDS * FLOWER_LEVELS and FLOWER_KINDS >= 4 and FLOWER_LEVELS == 5
     assert len(TUFT_SLOTS) == TUFT_VARIANTS * TUFT_LEVELS
 
     def levels(slots, variant, count):
@@ -75,23 +77,43 @@ def test_sprite_sizes(images):
         assert w <= NEAR_FLOWER_MAX[0] and h <= NEAR_FLOWER_MAX[1] and h >= 40, (kind, w, h)
         assert lv[1].shape == (h // 2, w // 2) and 11 <= lv[2].shape[0] <= 13 and 6 <= lv[2].shape[1] <= 10, \
             (kind, [im.shape for im in lv])
+        assert 5 <= lv[3].shape[0] <= 7 and 2 <= lv[4].shape[0] <= 4, (kind, [im.shape for im in lv])
     for variant in range(PINE_VARIANTS):
         lv = levels(PINE_SLOTS, variant, PINE_LEVELS)
         h, w = lv[0].shape
         assert w <= TREE_MAX[0] and h <= TREE_MAX[1] and h >= 80, (variant, w, h)
         assert lv[1].shape == (h // 2, w // 2)
         assert lv[2].shape == (h // 2 // 2, w // 2 // 2)
+        assert 11 <= lv[3].shape[0] <= 13 and 5 <= lv[4].shape[0] <= 7, (variant, [im.shape for im in lv])
     for variant in range(TUFT_VARIANTS):
         lv = levels(TUFT_SLOTS, variant, TUFT_LEVELS)
         assert lv[1].shape == (lv[0].shape[0] // 2, lv[0].shape[1] // 2)
+        assert 5 <= lv[2].shape[0] <= 7 and 2 <= lv[3].shape[0] <= 4, (variant, [im.shape for im in lv])
     for slots, count, variants in ((PINE_SLOTS, PINE_LEVELS, PINE_VARIANTS), (FLOWER_SLOTS, FLOWER_LEVELS, FLOWER_KINDS),
                                    (TUFT_SLOTS, TUFT_LEVELS, TUFT_VARIANTS)):
         for variant in range(variants):
             lv = levels(slots, variant, count)
             aspect = lv[0].shape[1] / lv[0].shape[0]
             for k, im in enumerate(lv):
-                assert im.shape[1] / im.shape[0] == pytest.approx(aspect, rel=0.05 if k == 2 else 1e-9)
+                if k < 2:
+                    assert im.shape[1] / im.shape[0] == pytest.approx(aspect, rel=1e-9)
+                else:  # a size in rows, the width the nearest whole pixels allow
+                    assert (im.shape[1] / im.shape[0] == pytest.approx(aspect, rel=0.05)
+                            or abs(im.shape[1] - im.shape[0] * aspect) <= 1.0), (k, im.shape, aspect)
                 assert im.shape[0] < lv[0].shape[0] or im is lv[0]
+                assert k == 0 or im.shape[0] < lv[k - 1].shape[0]
+
+
+def test_coarser_levels_follow_their_variant():
+    """worldfile's images[] record says how many smaller levels follow each image: a variant's
+    level k has count - 1 - k, in the next slots."""
+    coarser = art.coarser_levels()
+    assert len(coarser) == TUFT_SLOTS.stop
+    for slots, count, variants in ((PINE_SLOTS, PINE_LEVELS, PINE_VARIANTS), (FLOWER_SLOTS, FLOWER_LEVELS, FLOWER_KINDS),
+                                   (TUFT_SLOTS, TUFT_LEVELS, TUFT_VARIANTS)):
+        for variant in range(variants):
+            assert coarser[slots.start + variant * count:slots.start + (variant + 1) * count] == \
+                list(range(count - 1, -1, -1))
 
 
 def test_key_colour_only_where_nothing_is_drawn(images):

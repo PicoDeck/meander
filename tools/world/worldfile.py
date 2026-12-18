@@ -27,7 +27,10 @@ batches[]     8 B  u32 first (index into sprites[]), u32 count
 sprites[]    20 B  pc3d_sprite_t: f32 x, y, z, size; u32 slot
 textures[]    var  in slot order: u8 lg_w, lg_h, nmips, pad; u16 pixels, mips tightly packed as
                    texAdd takes them; pad to 4
-images[]      var  in slot order: u16 w, h, key, pad; u16 pixels[w*h]; pad to 4
+images[]      var  in slot order: u16 w, h, key, coarser; u16 pixels[w*h]; pad to 4. coarser: how
+                   many smaller levels of the same variant follow this image, in the next slots
+                   (0 for the last level, and in a file made before it was written, which then
+                   gives the app no choice per sprite)
 globals       32 B one record: i32 sky_tex, sky_horizon_row; f32 fog_near, fog_far;
                    u16 fog_colour, pad; f32 fov_y, znear, zfar
 
@@ -110,9 +113,9 @@ GLOBALS_FMT = "<iiffHHfff"
 TEX_MEADOW, TEX_FOREST, TEX_ROCK, TEX_SNOW, TEX_SAND, TEX_WATER, TEX_SKY = range(7)
 MESH_LAND, MESH_SKIRT, MESH_WATER, MESH_ROCK = range(4)
 # Image slots, in file order: each kind's variants, each at its levels, finest first.
-PINE_VARIANTS, PINE_LEVELS = 3, 3
-FLOWER_KINDS, FLOWER_LEVELS = 4, 3
-TUFT_VARIANTS, TUFT_LEVELS = 3, 2
+PINE_VARIANTS, PINE_LEVELS = 3, 5
+FLOWER_KINDS, FLOWER_LEVELS = 4, 5
+TUFT_VARIANTS, TUFT_LEVELS = 3, 4
 PINE_SLOTS = range(0, PINE_VARIANTS * PINE_LEVELS)
 FLOWER_SLOTS = range(PINE_SLOTS.stop, PINE_SLOTS.stop + FLOWER_KINDS * FLOWER_LEVELS)
 TUFT_SLOTS = range(FLOWER_SLOTS.stop, FLOWER_SLOTS.stop + TUFT_VARIANTS * TUFT_LEVELS)
@@ -152,6 +155,7 @@ class Image:
     h: int
     key: int
     pixels: np.ndarray
+    coarser: int = 0
 
 
 @dataclass
@@ -237,9 +241,9 @@ def _read_textures(buf, off, count):
 def _read_images(buf, off, count):
     images = []
     for _ in range(count):
-        w, h, key, _pad = struct.unpack_from("<HHHH", buf, off)
+        w, h, key, coarser = struct.unpack_from("<HHHH", buf, off)
         off += 8
-        images.append(Image(w, h, key, np.frombuffer(buf, "<u2", w * h, off).reshape(h, w)))
+        images.append(Image(w, h, key, np.frombuffer(buf, "<u2", w * h, off).reshape(h, w), coarser))
         off = _align4(off + 2 * w * h)
     return images
 

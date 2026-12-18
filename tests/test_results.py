@@ -106,7 +106,7 @@ def test_json_valid_and_complete(card, start_sim):
     assert res["format"] == 1
     assert res["app_version"] == json.loads((STAGE / "app.json").read_text())["version"]
     assert FIRMWARE <= res["firmware"].keys()
-    assert res["firmware"]["api_version"] == 11
+    assert res["firmware"]["api_version"] >= 11  # gfx3d with textures; later APIs only add
     assert isinstance(res["firmware"]["build"], str) and res["firmware"]["build"]
     assert res["firmware"]["clock_khz"] > 0
     assert res["frames"] == 20

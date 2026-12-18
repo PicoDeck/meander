@@ -249,6 +249,10 @@ static bool add_textures(const PicoCalcAPI *api, pc3d_t g, const uint8_t *p, con
 // imageAdd for each sprite image in [p, end), in file order, so each slot is its index.
 static bool add_images(const PicoCalcAPI *api, pc3d_t g, const uint8_t *p, const uint8_t *end, uint32_t n,
                        world_t *w) {
+  if (n > WORLD_MAX_IMAGES) {
+    fail(w, WORLD_DAMAGED, "%u images, over %u", (unsigned)n, (unsigned)WORLD_MAX_IMAGES);
+    return false;
+  }
   for (uint32_t i = 0; i < n; i++) {
     const uint32_t iw = end - p >= 8 ? rd16(p) : 0, ih = end - p >= 8 ? rd16(p + 2) : 0;
     if (iw < 1 || ih < 1 || iw > MAX_IMAGE_SIDE || ih > MAX_IMAGE_SIDE ||
@@ -256,10 +260,19 @@ static bool add_images(const PicoCalcAPI *api, pc3d_t g, const uint8_t *p, const
       fail(w, WORLD_DAMAGED, "image %u is cut short or misshapen", (unsigned)i);
       return false;
     }
+    // A variant's smaller levels are the next slots, each shorter than the one before.
+    const uint32_t coarser = rd16(p + 6);
+    if (coarser > n - 1u - i || (i > 0 && w->img_coarser[i - 1] > 0 &&
+                                 (coarser != w->img_coarser[i - 1] - 1u || ih >= w->img_h[i - 1]))) {
+      fail(w, WORLD_DAMAGED, "image %u's levels do not follow", (unsigned)i);
+      return false;
+    }
     if (api->gfx3d->imageAdd(g, (int)iw, (int)ih, rd16(p + 4), (const uint16_t *)(p + 8)) != (int)i) {
       fail(w, WORLD_REFUSED, "image %u", (unsigned)i);
       return false;
     }
+    w->img_h[i] = (uint16_t)ih;
+    w->img_coarser[i] = (uint8_t)coarser;
     w->nimages = i + 1;
     p += align4(8u + 2u * iw * ih);
   }
@@ -418,6 +431,14 @@ bool world_load(const PicoCalcAPI *api, pc3d_t g, const char *path, world_t *w, 
   w->nbatches = h.count[S_BATCHES];
   w->nsprites = h.count[S_SPRITES];
   ok = check_refs(w);
+  if (ok) {  // last, after everything that every frame reads
+    uint32_t most = 1;
+    for (uint32_t i = 0; i < w->nbatches; i++)
+      if (w->batches[i].count > most) most = w->batches[i].count;
+    w->sprite_scratch = alloc(api, most * (uint32_t)sizeof *w->sprite_scratch, w, "the sprites' levels");
+    ok = w->sprite_scratch != NULL;
+    if (ok) w->kept_bytes += most * (uint32_t)sizeof *w->sprite_scratch;
+  }
 
 done:
   if (scratch) api->psram->qmiFree(scratch);
@@ -434,6 +455,7 @@ void world_free(const PicoCalcAPI *api, world_t *w) {
   api->psram->qmiFree(w->mesh_table);
   api->psram->qmiFree(w->lists_block);
   api->psram->qmiFree(w->sprites_block);
+  api->psram->qmiFree(w->sprite_scratch);
   const world_err_t err = w->err;
   char why[sizeof w->why];
   memcpy(why, w->why, sizeof why);
